@@ -172,7 +172,7 @@ function renderCard() {
     ${notes.slice().reverse().map(n => noteHTML(n)).join('')}${ss[ni] ? `<p class="ctx en next" data-go="${ni}">${esc(ss[ni].en)}</p>` : ''}`;
 }
 function noteHTML(n) {
-  if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'} <small class="status">${n.msg ? esc(n.msg) : '보통 1분 안팎 걸려요'}</small></div>`;
+  if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'} <small class="status">${n.msg ? esc(n.msg) : '보통 10초 안팎 걸려요'}</small></div>`;
   if (n.state === 'error') return `<div class="xp"><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>설명을 만들지 못했어요. <button class="lnk" data-retry="${n.id}">다시 시도</button> <button class="lnk" data-del="${n.id}">지우기</button></div>`;
   return `<div class="xp"><div><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>${n.why ? `<span class="gw">${esc(n.why)}</span>` : ''}</div>${xpHTML(n)}
     ${n.fb ? `<textarea id="fb_${n.id}" rows="2" placeholder="빗나간 점이나 더 궁금한 점 (예: 해석은 알겠는데 소리가 안 들렸어)"></textarea><div class="row"><button class="btn" data-fbx="${n.id}">취소</button><button class="btn pri" data-refine="${n.id}">이걸로 다시 설명</button></div>`
@@ -233,7 +233,7 @@ async function runExplain(n, feedback, auto) {
   const c = ctxLines(i, 5, 3);
   const prompt = explainPrompt({ title: L.title, profile: profile(), before: c.before, after: c.after, sentence: s.en, spk: spkName(s.spk), ko: s.ko, focus: n.kind === 'phrase' ? n.phrase : '', feedback: feedback ? `${feedback}${n.why ? ` (earlier guess: ${n.why})` : ''}` : '' });
   try {
-    const g = await askJSON(prompt, { manual: auto ? undefined : manualAsk, think: 'medium', onStatus: m => { n.msg = m; if (L === S.L && !auto) renderCard(); status(m); } });
+    const g = await askJSON(prompt, { manual: auto ? undefined : manualAsk, think: 'low', onStatus: m => { n.msg = m; if (L === S.L && !auto) renderCard(); status(m); } });
     const x = cleanX(g, n.kind);
     if (!x) throw new Error('empty');
     n.x = x; n.why = String(g.reason || n.why || ''); n.state = 'done'; n.at = Date.now(); delete n.msg;
@@ -545,7 +545,7 @@ async function startReview() {
   const need = items.filter(s => !L.review[s.id]?.ex);
   if (need.length && hasKey()) {
     try {
-      const r = await askJSON(reviewPrompt({ title: L.title, items: need.map(s => { const ns = L.notes.filter(n => n.sid === s.id && n.state === 'done'); return { id: s.id, en: s.en, why: ns.map(n => n.why).filter(Boolean).join('; '), focus: ns.filter(n => n.kind === 'phrase').map(n => n.phrase).join(', ') }; }) }), { onStatus: m => $('#rvBody').innerHTML = `<p class="hint"><span class="spin"></span> ${esc(m)}</p>` });
+      const r = await askJSON(reviewPrompt({ title: L.title, items: need.map(s => { const ns = L.notes.filter(n => n.sid === s.id && n.state === 'done'); return { id: s.id, en: s.en, why: ns.map(n => n.why).filter(Boolean).join('; '), focus: ns.filter(n => n.kind === 'phrase').map(n => n.phrase).join(', ') }; }) }), { think: 'low', onStatus: m => $('#rvBody').innerHTML = `<p class="hint"><span class="spin"></span> ${esc(m)}</p>` });
       const arr = Array.isArray(r) ? r : (r?.items || []);
       for (const x of arr) {
         if (!x?.id || !x.en_ko?.en || !x.ko_en?.ko) continue;
@@ -587,7 +587,7 @@ $('#rvBody').addEventListener('click', async e => {
   if (act === 'check') {
     const v = $('#rvIn').value.trim(); if (!v) return toast('먼저 영어 문장을 써 주세요.');
     $('#rvChk').innerHTML = '<p class="hint"><span class="spin"></span> 확인 중…</p>';
-    try { const r = await askJSON(checkPrompt({ expr: c.ex.expr, ko: c.ex.ko_en.ko, model: c.ex.ko_en.en, answer: v })); $('#rvChk').innerHTML = `<p class="rvchk ${r.ok ? 'ok' : ''}">${r.ok ? '👍' : '✍️'} ${esc(r.why || '')}${r.fix && r.fix !== v ? `<br><span class="en">${esc(r.fix)}</span>` : ''}</p>`; }
+    try { const r = await askJSON(checkPrompt({ expr: c.ex.expr, ko: c.ex.ko_en.ko, model: c.ex.ko_en.en, answer: v }), { think: 'low' }); $('#rvChk').innerHTML = `<p class="rvchk ${r.ok ? 'ok' : ''}">${r.ok ? '👍' : '✍️'} ${esc(r.why || '')}${r.fix && r.fix !== v ? `<br><span class="en">${esc(r.fix)}</span>` : ''}</p>`; }
     catch (err) { $('#rvChk').innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
     return;
   }
