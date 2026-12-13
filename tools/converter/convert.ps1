@@ -1,7 +1,7 @@
 ﻿# Listening Lab 변환기 (M1)
 # 오디오 · 회의 녹화 영상 · 유튜브 링크  ->  <이름>.webm (Opus 48kbps 모노) + <이름>.srt (Vibe, 화자 구분)
 # 결과는 %USERPROFILE%\ListeningLab\inbox 에 생깁니다. 모두 무료 도구(Vibe, ffmpeg, yt-dlp, Deno)만 씁니다.
-param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Inputs)
+param([switch]$NoPause, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Inputs)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -226,10 +226,10 @@ try {
   $ok = 0
   foreach ($i in $Inputs) { try { Process-One $i $ctx; $ok++ } catch { Say "  이 항목은 건너뛰었어요: $($_.Exception.Message)" 'Yellow' } }
   Say "`n완료: $ok / $($Inputs.Count)건. 결과 폴더를 열게요." 'White'
-  Start-Process explorer.exe $Inbox
+  if (-not $NoPause) { Start-Process explorer.exe $Inbox }
 } catch {
   Say "오류: $($_.Exception.Message)" 'Red'
 } finally {
   Stop-Vibe
-  Read-Host "`n엔터를 누르면 창이 닫혀요"
+  if (-not $NoPause) { Read-Host "`n엔터를 누르면 창이 닫혀요" }
 }
