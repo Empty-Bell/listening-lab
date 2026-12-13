@@ -51,6 +51,7 @@ async function openLesson(id) {
   if (blob) { vid.src = URL.createObjectURL(blob); vid.addEventListener('loadedmetadata', () => { if (L.pos) vid.currentTime = L.pos; }, { once: true }); }
   vid.playbackRate = Number($('#rateSel').value);
   if (L.sents.some(s => !s.ko && !s.nm) && (!L.drive || settings.get('geminiKey', '') || provider() === 'claude')) translateAll();
+  setTimeout(explainStarred, 2500);
 }
 async function fetchMedia(L) {
   if (!drive.signedIn()) { status('오디오는 구름 버튼으로 동기화하면 받아요'); return null; }
@@ -218,19 +219,22 @@ function markHard() {
   S.L.notes.push(n);
   runExplain(n);
 }
-async function runExplain(n, feedback) {
+async function runExplain(n, feedback, auto) {
   const L = S.L; const i = L.sents.findIndex(x => x.id === n.sid); const s = L.sents[i];
   n.state = 'guessing'; renderCard();
   const c = ctxLines(i, 5, 3);
   const prompt = explainPrompt({ title: L.title, profile: profile(), before: c.before, after: c.after, sentence: s.en, spk: spkName(s.spk), ko: s.ko, focus: n.kind === 'phrase' ? n.phrase : '', feedback: feedback ? `${feedback}${n.why ? ` (earlier guess: ${n.why})` : ''}` : '' });
   try {
-    const g = await askJSON(prompt, { manual: manualAsk, onStatus: status });
+    const g = await askJSON(prompt, { manual: auto ? undefined : manualAsk, onStatus: status });
     const x = cleanX(g, n.kind);
     if (!x) throw new Error('empty');
     n.x = x; n.why = String(g.reason || n.why || ''); n.state = 'done'; n.at = Date.now();
     if (!L.stars[s.id]) { L.stars[s.id] = Date.now(); if (L === S.L) renderLines(); }
     if (n.why) { const p = settings.get('profile', []); p.push({ phrase: n.phrase.slice(0, 80), why: n.why, fb: !!feedback }); settings.set('profile', p.slice(-60)); }
-  } catch (e) { n.state = 'error'; if (e.code === 'no_key') keyHint(true); else if (e.message !== 'cancel') toast(e.message || '설명을 만들지 못했어요.'); }
+  } catch (e) {
+    if (auto) { L.notes = L.notes.filter(x => x !== n); if (L === S.L) renderCard(); throw e; }   // background: drop quietly, retry later
+    n.state = 'error'; if (e.code === 'no_key') keyHint(true); else if (e.message !== 'cancel') toast(e.message || '설명을 만들지 못했어요.');
+  }
   status('');
   touch(L);
   if (L === S.L) renderCard();
@@ -243,6 +247,27 @@ function toggleStar(fromEarbud) {
   if (on) S.L.stars[s.id] = Date.now(); else { delete S.L.stars[s.id]; (S.L.unstars ||= {})[s.id] = Date.now(); }
   if (fromEarbud) earcon(on ? 1 : 2);
   touch(S.L); renderLines(); renderCard();
+  if (on) setTimeout(explainStarred, 1500);
+}
+
+/* ★ sentences get their explanation made in the background, so it is ready on the shuttle */
+const canAuto = () => settings.get('autoExplain', true) && provider() === 'gemini' && !!settings.get('geminiKey', '') && navigator.onLine;
+let xRunning = false;
+async function explainStarred() {
+  if (xRunning || !canAuto()) return;
+  xRunning = true;
+  try {
+    for (;;) {
+      const L = S.L; if (!L || !canAuto()) break;
+      const todo = L.sents.filter(s => L.stars[s.id] && !L.notes.some(n => n.sid === s.id));
+      if (!todo.length) break;
+      const s = todo[0];
+      status(`★ 문장 설명 미리 만드는 중 (남은 ${todo.length})`);
+      const n = { id: uid(), sid: s.id, kind: 'sentence', phrase: s.en, created: Date.now(), state: 'guessing', auto: true };
+      L.notes.push(n); if (L === S.L) renderCard();
+      try { await runExplain(n, '', true); } catch { break; }
+    }
+  } finally { xRunning = false; status(''); }
 }
 
 /* ---------------- translation ---------------- */
@@ -460,6 +485,7 @@ $('#bSettings').onclick = () => {
   document.querySelectorAll('input[name=prov]').forEach(r => r.checked = r.value === provider());
   $('#sKey').value = settings.get('geminiKey', '');
   $('#sModel').value = settings.get('geminiModel', GEMINI_MODELS[0]);
+  $('#sAutoX').checked = settings.get('autoExplain', true);
   const lm = settings.get('lastModel', ''); $('#sLast').textContent = lm ? `마지막으로 쓴 모델: ${lm}` : '';
   $('#dSettings').showModal();
 };
@@ -467,6 +493,7 @@ function saveSettingsForm() {
   const p = document.querySelector('input[name=prov]:checked'); if (p) settings.set('provider', p.value);
   settings.set('geminiKey', $('#sKey').value.trim());
   settings.set('geminiModel', $('#sModel').value);
+  settings.set('autoExplain', $('#sAutoX').checked);
   if (settings.get('geminiKey', '')) status('');
 }
 $('#dSettings').addEventListener('close', saveSettingsForm);
@@ -520,6 +547,7 @@ async function runSync({ send = [], quiet = false } = {}) {
       },
     });
     settings.set('lastSync', Date.now());
+    setTimeout(explainStarred, 1000);
     await refreshList(S.L?.id);
     if (!S.L && S.list.length) openLesson(S.list[0].id);
     else if (S.L && !vid.src && S.L.drive?.media) openLesson(S.L.id);
