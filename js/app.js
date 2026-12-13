@@ -1,12 +1,15 @@
-// Listening Lab: study screen (PC first; phone listening mode comes in M3).
+// Listening Lab: study screen on PC, listening screen on the phone, synced through Google Drive.
 import { parseCues, buildSentences, sentenceAt, fmtT } from './srt.js';
 import { lessons, media, saveSoon, settings } from './store.js';
+import * as drive from './drive.js';
+import { syncAll, merge, isSyncing } from './sync.js';
 import { askJSON, translatePrompt, namesPrompt, explainPrompt, cleanX, GEMINI_MODELS, provider } from './ai.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-const vid = $('#vid');
+const videoEl = $('#vid'), audioEl = $('#aud');
+let vid = videoEl;   // <audio> for audio lessons so Android keeps playing with the screen off
 const MEDIA_KEEP_MAX = 400 * 1024 * 1024;   // keep media in this browser up to 400MB
 
 const S = { list: [], L: null, cur: -1, pick: '', repeat: false, a: null, b: null, tr: null, jumpedAt: 0 };
@@ -17,6 +20,7 @@ function keyHint(force) { status('Gemini 키 필요'); if (force || !keyHinted) 
 function status(msg) { $('#aiStatus').textContent = msg || ''; }
 const sents = () => S.L?.sents || [];
 const visible = s => !s.nm || $('#showNm').checked;
+const onlyStar = () => $('#onlyStar').checked;
 const spkName = spk => (spk && S.L?.names?.[spk]) || spk || '';
 
 /* ---------------- lessons ---------------- */
@@ -27,25 +31,39 @@ async function refreshList(selectId) {
   if (selectId) sel.value = selectId;
 }
 async function openLesson(id) {
-  if (S.L && vid.src) { S.L.pos = +vid.currentTime.toFixed(1); await lessons.put(S.L); }
+  if (S.L && vid.src) { setPos(); await lessons.put(S.L); }
   const L = await lessons.get(id);
   if (!L) return;
-  L.stars ||= {}; L.notes ||= []; L.names ||= {};
+  L.stars ||= {}; L.notes ||= []; L.names ||= {}; L.unstars ||= {}; L.delNotes ||= {};
   S.L = L; S.cur = -1; S.repeat = false; S.a = S.b = null; S.pick = '';
   settings.set('lastLesson', id);
   $('#empty').hidden = true; $('#study').hidden = false;
   $('#artTitle').textContent = L.title;
   $('#mediaBox').classList.toggle('audio', L.kind === 'audio');
-  const blob = await media.get(id);
-  if (vid.src) URL.revokeObjectURL(vid.src);
-  vid.removeAttribute('src');
-  $('#bRelink').hidden = !!blob;
-  if (blob) { vid.src = URL.createObjectURL(blob); vid.addEventListener('loadedmetadata', () => { if (L.pos) vid.currentTime = L.pos; }, { once: true }); }
-  vid.playbackRate = Number($('#rateSel').value);
+  for (const el of [videoEl, audioEl]) { el.pause(); if (el.src) URL.revokeObjectURL(el.src); el.removeAttribute('src'); }
+  vid = L.kind === 'audio' ? audioEl : videoEl;
   renderLines(); $('#lines').scrollTop = 0; select(Math.max(0, sentenceAt(L.sents, L.pos || 0)), { scroll: true });
   updateCtrl();
-  if (L.sents.some(s => !s.ko && !s.nm)) translateAll();
+  let blob = await media.get(id);
+  if (!blob && L.drive?.media) blob = await fetchMedia(L);
+  if (S.L !== L) return;
+  $('#bRelink').hidden = !!blob || !!L.drive?.media;
+  if (blob) { vid.src = URL.createObjectURL(blob); vid.addEventListener('loadedmetadata', () => { if (L.pos) vid.currentTime = L.pos; }, { once: true }); }
+  vid.playbackRate = Number($('#rateSel').value);
+  if (L.sents.some(s => !s.ko && !s.nm) && (!L.drive || settings.get('geminiKey', '') || provider() === 'claude')) translateAll();
 }
+async function fetchMedia(L) {
+  if (!drive.signedIn()) { status('오디오는 구름 버튼으로 동기화하면 받아요'); return null; }
+  try {
+    status('오디오 받는 중… 0%');
+    const blob = await drive.getBlob(L.drive.media, L.drive.mediaSize, p => status(`오디오 받는 중… ${Math.round(p * 100)}%`));
+    await media.put(L.id, blob); status('');
+    return blob;
+  } catch (e) { status(''); toast('오디오를 받지 못했어요: ' + e.message, 4000); return null; }
+}
+/* mark a lesson as edited: save locally and push to Drive soon */
+function touch(L) { L.upd = Date.now(); saveSoon(L); schedulePush(); }
+function setPos() { if (!S.L || !vid.src) return; const p = +vid.currentTime.toFixed(1); if (p !== S.L.pos) { S.L.pos = p; S.L.posAt = Date.now(); } }
 
 async function importFiles(mediaFile, srtFile, title) {
   if (!srtFile) return toast('자막(srt) 파일을 골라 주세요.');
@@ -76,7 +94,7 @@ function renderLines() {
   const L = S.L; if (!L) return;
   let prevSpk = null;
   $('#lines').innerHTML = L.sents.map((s, i) => {
-    if (!visible(s)) return '';
+    if (!visible(s) || (onlyStar() && !L.stars?.[s.id])) return '';
     const first = s.spk && s.spk !== prevSpk; prevSpk = s.spk || prevSpk;
     const star = L.stars?.[s.id] ? '<span class="st">★</span>' : '';
     return `<li data-i="${i}" class="${s.nm ? 'nm' : ''}${first ? ' spk-start' : ''}"><span class="t">${fmtT(s.t0)}</span><span class="en">${star}${first ? `<span class="w">${esc(spkName(s.spk))} · </span>` : ''}${esc(s.en)}</span>${s.ko ? `<span class="k">${esc(s.ko)}</span>` : ''}</li>`;
@@ -96,10 +114,20 @@ $('#lines').addEventListener('click', e => {
   const i = +li.dataset.i; select(i); seekTo(sents()[i].t0); S.a = S.b = null; updateCtrl();
 });
 $('#showNm').addEventListener('change', renderLines);
+$('#onlyStar').addEventListener('change', () => { renderLines(); setTab($('#onlyStar').checked ? 'star' : (S.tab === 'star' ? 'script' : S.tab)); });
+/* phone: one screen with tabs (current sentence / script / starred) */
+function setTab(t) {
+  S.tab = t; document.body.dataset.tab = t;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  const star = t === 'star'; if ($('#onlyStar').checked !== star && t !== 'card') { $('#onlyStar').checked = star; renderLines(); }
+  if (t !== 'card') markCur(true);
+}
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
+setTab('card');
 
 function select(i, { scroll = true } = {}) {
   const ss = sents(); if (i < 0 || i >= ss.length) return;
-  if (i !== S.cur) S.pick = '';
+  if (i !== S.cur) { S.pick = ''; S.reveal = false; }
   S.cur = i; markCur(scroll); renderCard(); mediaMeta();
 }
 
@@ -130,14 +158,17 @@ function renderCard() {
   if (!s) { c.innerHTML = '<p class="blank">문장을 고르면 여기에 해석과 설명이 나와요.</p>'; return; }
   const notes = (S.L.notes || []).filter(n => n.sid === s.id);
   const starred = !!S.L.stars?.[s.id];
-  c.innerHTML = `<div class="who">${s.spk ? `<span>${esc(spkName(s.spk))}</span>` : ''}<span>${fmtT(s.t0)}</span>${starred ? '<span class="star">★ 표시함</span>' : ''}${s.nm ? '<span>숨긴 줄</span>' : ''}</div>
+  const ss = sents(); let pi = S.cur - 1, ni = S.cur + 1;
+  while (pi >= 0 && !visible(ss[pi])) pi--; while (ni < ss.length && !visible(ss[ni])) ni++;
+  c.classList.toggle('reveal', !!S.reveal);
+  c.innerHTML = `${ss[pi] ? `<p class="ctx en" data-go="${pi}">${esc(ss[pi].en)}</p>` : ''}<div class="who">${s.spk ? `<span>${esc(spkName(s.spk))}</span>` : ''}<span>${fmtT(s.t0)}</span>${starred ? '<span class="star">★ 표시함</span>' : ''}${s.nm ? '<span>숨긴 줄</span>' : ''}</div>
     <p class="s-en en" id="sEn">${esc(s.en)}</p>
-    <p class="s-ko">${s.ko ? esc(s.ko) : (S.tr ? '<span class="spin"></span> 해석 만드는 중' : '')}</p>
+    <p class="s-ko" data-reveal="1">${s.ko ? esc(s.ko) : (S.tr ? '<span class="spin"></span> 해석 만드는 중' : '')}</p>
     <div class="acts">
       <button class="btn pri" id="bAsk" title="이해 안 됨 (M). 문장에서 드래그한 뒤 누르면 그 구절만 설명해요">${S.pick ? '❓ 구절 설명' : '❓ 이해 안 됨'}</button>
       <button class="btn${starred ? ' on' : ''}" id="bStar" title="문장 표시 (S)">★ 표시</button>
     </div>
-    ${notes.slice().reverse().map(n => noteHTML(n)).join('')}`;
+    ${notes.slice().reverse().map(n => noteHTML(n)).join('')}${ss[ni] ? `<p class="ctx en next" data-go="${ni}">${esc(ss[ni].en)}</p>` : ''}`;
 }
 function noteHTML(n) {
   if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'}</div>`;
@@ -147,13 +178,15 @@ function noteHTML(n) {
       : `<div class="row" style="justify-content:flex-start"><button class="lnk" data-fb="${n.id}">빗나갔어요 / 다시 물어보기</button><button class="lnk" data-del="${n.id}">지우기</button></div>`}</div>`;
 }
 $('#card').addEventListener('click', e => {
+  if (e.target.closest('[data-reveal]')) { S.reveal = !S.reveal; $('#card').classList.toggle('reveal', S.reveal); return; }
+  const go = e.target.closest('[data-go]'); if (go) { const i = +go.dataset.go; select(i); seekTo(sents()[i].t0 - 0.1); return; }
   const t = e.target.closest('button'); if (!t) return;
   const L = S.L, d = t.dataset;
   if (t.id === 'bAsk') return markHard();
   if (t.id === 'bStar') return toggleStar();
   const n = L.notes.find(x => x.id === (d.retry || d.del || d.fb || d.fbx || d.refine));
   if (!n) return;
-  if (d.del) { L.notes = L.notes.filter(x => x !== n); saveSoon(L); renderCard(); }
+  if (d.del) { L.notes = L.notes.filter(x => x !== n); (L.delNotes ||= {})[n.id] = Date.now(); touch(L); renderCard(); }
   else if (d.fb) { n.fb = true; renderCard(); $('#fb_' + n.id)?.focus(); }
   else if (d.fbx) { n.fb = false; renderCard(); }
   else if (d.retry) runExplain(n);
@@ -194,20 +227,22 @@ async function runExplain(n, feedback) {
     const g = await askJSON(prompt, { manual: manualAsk, onStatus: status });
     const x = cleanX(g, n.kind);
     if (!x) throw new Error('empty');
-    n.x = x; n.why = String(g.reason || n.why || ''); n.state = 'done';
+    n.x = x; n.why = String(g.reason || n.why || ''); n.state = 'done'; n.at = Date.now();
     if (!L.stars[s.id]) { L.stars[s.id] = Date.now(); if (L === S.L) renderLines(); }
     if (n.why) { const p = settings.get('profile', []); p.push({ phrase: n.phrase.slice(0, 80), why: n.why, fb: !!feedback }); settings.set('profile', p.slice(-60)); }
   } catch (e) { n.state = 'error'; if (e.code === 'no_key') keyHint(true); else if (e.message !== 'cancel') toast(e.message || '설명을 만들지 못했어요.'); }
   status('');
-  saveSoon(L);
+  touch(L);
   if (L === S.L) renderCard();
 }
 function toggleStar(fromEarbud) {
   const ss = sents(); let i = S.cur;
   if (fromEarbud && i > 0 && vid.currentTime - ss[i].t0 < 1.0 && Date.now() - S.jumpedAt > 3000) { i--; while (i > 0 && !visible(ss[i])) i--; }
   const s = ss[i]; if (!s) return;
-  if (S.L.stars[s.id]) delete S.L.stars[s.id]; else S.L.stars[s.id] = Date.now();
-  saveSoon(S.L); renderLines(); renderCard();
+  const on = !S.L.stars[s.id];
+  if (on) S.L.stars[s.id] = Date.now(); else { delete S.L.stars[s.id]; (S.L.unstars ||= {})[s.id] = Date.now(); }
+  if (fromEarbud) earcon(on ? 1 : 2);
+  touch(S.L); renderLines(); renderCard();
 }
 
 /* ---------------- translation ---------------- */
@@ -240,7 +275,7 @@ async function translateAll() {
       }
       if (!got) throw new Error('해석 응답을 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.');
       S.tr.done = Math.min(todo.length, k + BATCH);
-      saveSoon(L); renderLines(); renderCard();
+      touch(L); renderLines(); renderCard();
     }
   } catch (e) { if (e.code === 'no_key') keyHint(); else if (e.message !== 'cancel') toast(e.message || '해석을 만들지 못했어요.', 4000); }
   S.tr = null; status(''); trInfo(); if (S.L === L) { renderLines(); renderCard(); }
@@ -256,7 +291,7 @@ async function guessNames(auto) {
   try {
     const r = await askJSON(namesPrompt({ title: L.title, lines }), { manual: auto ? undefined : manualAsk, onStatus: status, think: 'low' });
     for (const [k, v] of Object.entries(r?.names || r || {})) if (spks.includes(k) && v) L.names[k] = String(v).slice(0, 24);
-    saveSoon(L); renderLines(); renderCard();
+    touch(L); renderLines(); renderCard();
     if (!auto) fillNames();
   } catch (e) { if (e.code === 'no_key') { if (!auto) keyHint(true); } else if (!auto && e.message !== 'cancel') toast(e.message); }
   status('');
@@ -273,7 +308,7 @@ $('#bGuessNames').onclick = () => guessNames(false);
 $('#dNames').addEventListener('close', () => {
   if ($('#dNames').returnValue !== 'ok') return;
   document.querySelectorAll('#namesBox input').forEach(i => { const v = i.value.trim().slice(0, 24); if (v) S.L.names[i.dataset.spk] = v; else delete S.L.names[i.dataset.spk]; });
-  saveSoon(S.L); renderLines(); renderCard();
+  touch(S.L); renderLines(); renderCard();
 });
 
 /* ---------------- Claude copy-paste ---------------- */
@@ -338,12 +373,14 @@ function tick() {
     $('#tCur').textContent = fmtT(t); $('#tDur').textContent = fmtT(vid.duration);
     if (!seeking) $('#seek').value = vid.duration ? Math.round(t / vid.duration * 1000) : 0;
   }
-  if (Math.abs((L.pos || 0) - t) > 5) { L.pos = +t.toFixed(1); saveSoon(L, 2000); }
+  if (Math.abs((L.pos || 0) - t) > 5) { setPos(); saveSoon(L, 2000); }
 }
 setInterval(tick, 80);
-vid.addEventListener('timeupdate', tick);
-vid.addEventListener('play', () => { $('#bPlay').textContent = '❚❚'; $('#bPlay').title = '일시정지 (Space)'; $('#bPlay').setAttribute('aria-label', '일시정지'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-vid.addEventListener('pause', () => { $('#bPlay').textContent = '▶'; $('#bPlay').title = '재생 (Space)'; $('#bPlay').setAttribute('aria-label', '재생'); if (S.L) { S.L.pos = +vid.currentTime.toFixed(1); saveSoon(S.L, 300); } if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
+for (const el of [videoEl, audioEl]) {
+el.addEventListener('timeupdate', () => el === vid && tick());
+el.addEventListener('play', () => { $('#bPlay').textContent = '❚❚'; $('#bPlay').title = '일시정지 (Space)'; $('#bPlay').setAttribute('aria-label', '일시정지'); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+el.addEventListener('pause', () => { $('#bPlay').textContent = '▶'; $('#bPlay').title = '재생 (Space)'; $('#bPlay').setAttribute('aria-label', '재생'); if (S.L && el === vid) { setPos(); saveSoon(S.L, 300); schedulePush(true); } if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
+}
 let seeking = false;
 $('#seek').addEventListener('input', () => { seeking = true; if (vid.duration) { const t = $('#seek').value / 1000 * vid.duration; $('#tCur').textContent = fmtT(t); } });
 $('#seek').addEventListener('change', () => { seeking = false; if (vid.duration) seekTo($('#seek').value / 1000 * vid.duration); });
@@ -383,7 +420,7 @@ function mediaMeta() {
 if ('mediaSession' in navigator) {
   const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch { } };
   h('play', () => vid.play()); h('pause', () => vid.pause());
-  h('nexttrack', () => { toggleRepeat(); mediaMeta(); });
+  h('nexttrack', () => { toggleRepeat(); earcon(S.repeat ? 1 : 2); mediaMeta(); });
   h('previoustrack', () => { toggleStar(true); mediaMeta(); });
   h('seekbackward', () => back()); h('seekforward', () => fwd());
   h('seekto', d => seekTo(d.seekTime));
@@ -443,11 +480,86 @@ $('#bTestKey').onclick = async () => {
   b.disabled = false; b.textContent = '키 시험';
 };
 
+/* ---------------- earcon (earbud feedback) ---------------- */
+const beepUrl = (() => {
+  const sr = 22050, n = Math.floor(sr * 0.12), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, x) => [...x].forEach((ch, k) => v.setUint8(o + k, ch.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let k = 0; k < n; k++) { const env = Math.min(1, k / 200, (n - k) / 400); v.setInt16(44 + k * 2, Math.sin(2 * Math.PI * 1320 * k / sr) * 0.35 * env * 32767, true); }
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+})();
+function earcon(times = 1) { if (times > 1) setTimeout(() => earcon(times - 1), 180); new Audio(beepUrl).play().catch(() => { }); }
+
+/* ---------------- Google Drive sync ---------------- */
+let pushT = null;
+function schedulePush(posOnly) {
+  const L = S.L;
+  if (posOnly && L?.drive && (L.posAt || 0) > (L.drive.pushed || 0)) { L.upd = Date.now(); saveSoon(L, 300); }
+  if (!drive.signedIn()) { cloudDot(); return; }
+  clearTimeout(pushT); pushT = setTimeout(() => runSync({ quiet: true }), posOnly ? 1500 : 5000);
+}
+function cloudDot() {
+  const pending = S.list.some(l => l.drive && (l.upd || 0) > (l.drive.pushed || 0)) || (S.L?.drive && (S.L.upd || 0) > (S.L.drive.pushed || 0));
+  $('#bCloud').classList.toggle('dot', !!((!drive.signedIn() && drive.everSignedIn()) || pending));
+  $('#bCloud').title = drive.signedIn() ? 'Drive 동기화' : 'Drive 동기화 (눌러서 로그인)';
+}
+async function runSync({ send = [], quiet = false } = {}) {
+  clearTimeout(pushT);
+  if (S.L) { setPos(); await lessons.put(S.L); }
+  try {
+    const r = await syncAll({
+      send, onStatus: m => { if (!quiet || /올리는|받는/.test(m)) status(m); },
+      onLesson: (id, M) => {
+        if (S.L?.id !== id) return;
+        const m = merge(S.L, M); m.drive = M.drive;   // keep edits made while syncing
+        Object.assign(S.L, m); renderLines(); renderCard();
+      },
+    });
+    settings.set('lastSync', Date.now());
+    await refreshList(S.L?.id);
+    if (!S.L && S.list.length) openLesson(S.list[0].id);
+    else if (S.L && !vid.src && S.L.drive?.media) openLesson(S.L.id);
+    if (!quiet) toast(r.added || r.pulled || r.pushed ? `동기화했어요 (받음 ${r.added + r.pulled}, 올림 ${r.pushed})` : '이미 최신이에요.');
+    syncInfo();
+  } catch (e) {
+    status('');
+    if (e.code === 'auth') { if (!quiet) toast('Google 로그인이 필요해요. 위의 구름 버튼을 눌러 주세요.'); }
+    else toast('동기화 실패: ' + e.message, 4000);
+  }
+  cloudDot();
+}
+function syncInfo() {
+  const L = S.L, last = settings.get('lastSync', 0);
+  $('#syncWho').textContent = drive.signedIn() ? 'Google Drive에 연결됨' : drive.everSignedIn() ? '로그인이 만료됐어요. 아래 버튼을 누르면 다시 연결돼요.' : 'Google 계정으로 로그인하면 PC와 폰이 같은 레슨을 써요.';
+  $('#syncLast').textContent = last ? `마지막 동기화 ${new Date(last).toLocaleString()}` : '';
+  const onDrive = !!L?.drive?.json;
+  $('#bSend').hidden = !L || onDrive;
+  $('#syncLesson').textContent = !L ? '' : onDrive ? `"${L.title}"은(는) Drive에 있어요. 표시·설명·재생 위치가 자동으로 맞춰져요.` : L.kind === 'audio' ? `"${L.title}"은(는) 아직 이 기기에만 있어요.` : '영상 레슨은 올리지 않아요. 변환기가 만든 오디오로 가져오면 폰으로 보낼 수 있어요.';
+  if (L && !onDrive && L.kind !== 'audio') $('#bSend').hidden = true;
+  $('#bSyncNow').textContent = drive.signedIn() ? '지금 동기화' : '로그인하고 동기화';
+}
+$('#bCloud2').onclick = () => $('#bCloud').click();
+$('#bCloud').onclick = () => { syncInfo(); $('#dSync').showModal(); };
+$('#bSyncNow').onclick = async () => {
+  try { await drive.signIn(); } catch (e) { return toast(e.message); }
+  $('#dSync').close(); runSync();
+};
+$('#bSend').onclick = async () => {
+  const L = S.L; if (!L) return;
+  if (!(await media.get(L.id))) return toast('이 브라우저에 오디오가 없어요. 오디오를 다시 열어 주세요.');
+  try { await drive.signIn(); } catch (e) { return toast(e.message); }
+  $('#dSync').close(); runSync({ send: [L.id] });
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S.L) { setPos(); lessons.put(S.L); } });
+
 /* ---------------- start ---------------- */
 (async () => {
   await refreshList();
   const last = settings.get('lastLesson', '');
-  if (last && S.list.some(l => l.id === last)) { $('#lessonSel').value = last; openLesson(last); }
+  if (last && S.list.some(l => l.id === last)) { $('#lessonSel').value = last; await openLesson(last); }
+  if (drive.signedIn()) runSync({ quiet: true }); else cloudDot();
   if (!settings.get('geminiKey', '') && provider() === 'gemini') setTimeout(() => keyHint(), 800);
 })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
