@@ -1,7 +1,7 @@
 ﻿# Listening Lab 변환기 (M1)
 # 오디오 · 회의 녹화 영상 · 유튜브 링크  ->  <이름>.webm (Opus 48kbps 모노) + <이름>.srt (Vibe, 화자 구분)
 # 결과는 %USERPROFILE%\ListeningLab\inbox 에 생깁니다. 모두 무료 도구(Vibe, ffmpeg, yt-dlp, Deno)만 씁니다.
-param([switch]$NoPause, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Inputs)
+param([switch]$NoPause, [switch]$Machine, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Inputs)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -22,6 +22,15 @@ New-Item -ItemType Directory -Force -Path $Inbox, $ToolsDir, $WorkDir | Out-Null
 
 function Say($msg, $color = 'Gray') { Write-Host $msg -ForegroundColor $color }
 function Fail($msg) { Say "`n[중단] $msg" 'Red'; throw $msg }
+# -Machine: progress lines for the local server (server.ps1) -> @@P|stage|percent|message
+function P($stage, $pct, $msg) { if ($Machine) { Write-Host "@@P|$stage|$pct|$msg" } }
+function Media-Duration($path) {
+  $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $txt = (& $script:FfmpegPath -hide_banner -i $path 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  $ErrorActionPreference = $old
+  if ($txt -match 'Duration:\s*(\d+):(\d+):([\d.]+)') { return [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [double]$Matches[3] }
+  return 0
+}
 
 # ---------- 설정 (config.json 으로 덮어쓰기 가능) ----------
 $Config = @{ vibe = ''; ffmpeg = ''; model = ''; vad = ''; diarize = ''; language = 'en'; bitrate = '48k' }
@@ -175,10 +184,18 @@ function Process-One($item, $ctx) {
   if ($item -match '^https?://') {
     if (-not $ctx.ytdlp) { $ctx.ytdlp = Find-YtDlp; $ctx.deno = Find-Deno }
     Say '  유튜브 오디오 받는 중'
+    P 'download' 0 '유튜브 오디오 받는 중'
     $tmpl = Join-Path $WorkDir '%(title).80B [%(id)s].%(ext)s'
-    $out = & $ctx.ytdlp --no-playlist --ignore-config -f 'bestaudio/best' --js-runtimes "deno:$($ctx.deno)" `
-      --ffmpeg-location $ctx.ffmpeg -o $tmpl --print after_move:filepath --no-simulate --quiet --no-warnings -- $item
-    if ($LASTEXITCODE -ne 0 -or -not $out) { Fail '유튜브 오디오를 받지 못했어요. 링크를 확인하거나 잠시 뒤 다시 해 주세요.' }
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $out = @(& $ctx.ytdlp --no-playlist --ignore-config -f 'bestaudio/best' --js-runtimes "deno:$($ctx.deno)" `
+      --ffmpeg-location $ctx.ffmpeg -o $tmpl --print after_move:filepath --no-simulate --quiet --no-warnings `
+      --progress --newline --progress-template 'download:@@YT %(progress._percent_str)s' -- $item 2>&1 | ForEach-Object {
+        $l = "$_"
+        if ($l -match '@@YT\s*([\d.]+)%') { P 'download' ([int][double]$Matches[1]) '유튜브 오디오 받는 중' }
+        elseif ($l.Trim() -and (Test-Path -LiteralPath $l.Trim() -ErrorAction SilentlyContinue)) { $l.Trim() }
+      })
+    $code = $LASTEXITCODE; $ErrorActionPreference = $old
+    if ($code -ne 0 -or -not $out) { Fail '유튜브 오디오를 받지 못했어요. 링크를 확인하거나 잠시 뒤 다시 해 주세요.' }
     $source = @($out)[-1].Trim()
     $baseName = Safe-Name ([IO.Path]::GetFileNameWithoutExtension($source))
   } else {
@@ -193,6 +210,7 @@ function Process-One($item, $ctx) {
   $outSrt   = Join-Path $Inbox "$baseName.srt"
 
   Say '  오디오 압축 중 (Opus, 모노)'
+  P 'compress' 0 '오디오 압축 중'
   & $ctx.ffmpeg -hide_banner -loglevel error -y -i $source -vn -ac 1 -ar 48000 -c:a libopus -b:a $Config.bitrate -application voip $outAudio
   if ($LASTEXITCODE -ne 0) { Fail 'ffmpeg 압축에 실패했어요.' }
   Say ("  오디오 완료: {0:N1}MB" -f ((Get-Item -LiteralPath $outAudio).Length / 1MB)) 'Green'
@@ -202,11 +220,13 @@ function Process-One($item, $ctx) {
     Say '  같은 이름의 srt가 있어서 그대로 썼어요' 'Green'
   } else {
     if (-not $ctx.serverUp) { Start-Vibe $ctx.server $ctx.models.model; $ctx.serverUp = $true }
+    P 'transcribe' 0 "자막 만드는 중|$(Media-Duration $outAudio)"
     Say '  자막 만드는 중 (66분 회의는 한참 걸릴 수 있어요)'
     Transcribe $source $ctx.models $outSrt
   }
   if ($item -match '^https?://') { Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue }
   Say "  → $outAudio`n  → $outSrt" 'Green'
+  if ($Machine) { Write-Host "@@DONE|$(Split-Path $outAudio -Leaf)|$(Split-Path $outSrt -Leaf)" }
 }
 
 # ---------- 시작 ----------
@@ -224,12 +244,13 @@ try {
   Say "  모델: $(Split-Path $ctx.models.model -Leaf) · VAD: $(if ($ctx.models.vad) { Split-Path $ctx.models.vad -Leaf } else { '없음' }) · 화자 구분: $(if ($ctx.models.diarize) { Split-Path $ctx.models.diarize -Leaf } else { '없음(모델을 Vibe에서 받아 주세요)' })"
   if ($ctx.models.model -match '\.gguf$' -and -not $ctx.models.vad) { Fail 'Parakeet·Nemotron 모델은 VAD 모델이 필요해요. Vibe에서 VAD 모델을 내려받아 주세요.' }
   $ok = 0
-  foreach ($i in $Inputs) { try { Process-One $i $ctx; $ok++ } catch { Say "  이 항목은 건너뛰었어요: $($_.Exception.Message)" 'Yellow' } }
+  foreach ($i in $Inputs) { try { Process-One $i $ctx; $ok++ } catch { Say "  이 항목은 건너뛰었어요: $($_.Exception.Message)" 'Yellow'; if ($Machine) { Write-Host "@@ERR|$($_.Exception.Message)" } } }
   Say "`n완료: $ok / $($Inputs.Count)건. 결과 폴더를 열게요." 'White'
-  if (-not $NoPause) { Start-Process explorer.exe $Inbox }
+  if (-not $NoPause -and -not $Machine) { Start-Process explorer.exe $Inbox }
 } catch {
   Say "오류: $($_.Exception.Message)" 'Red'
+  if ($Machine) { Write-Host "@@ERR|$($_.Exception.Message)" }
 } finally {
   Stop-Vibe
-  if (-not $NoPause) { Read-Host "`n엔터를 누르면 창이 닫혀요" }
+  if (-not $NoPause -and -not $Machine) { Read-Host "`n엔터를 누르면 창이 닫혀요" }
 }

@@ -6,7 +6,7 @@
 
 ## 사용법
 
-1. **변환 (PC)**: `C:\Users\JB\ListeningLab\converter\리스닝랩_변환.bat`에 오디오·회의 녹화 파일을 끌어다 놓거나, 실행해서 유튜브 링크를 붙여넣습니다. `%USERPROFILE%\ListeningLab\inbox`에 Opus 오디오와 화자 구분 srt가 생깁니다. 자세한 내용은 [tools/converter/README.md](tools/converter/README.md)를 보세요.
+1. **변환 (PC)**: `C:\Users\JB\ListeningLab\converter\리스닝랩_변환.bat`에 오디오·회의 녹화 파일을 끌어다 놓거나, 실행해서 유튜브 링크를 붙여넣습니다. `%USERPROFILE%\ListeningLab\inbox`에 Opus 오디오와 화자 구분 srt가 생깁니다. 유튜브는 `리스닝랩_서버.bat`을 켜 두면 앱의 "가져오기"에 링크만 넣어도 변환부터 가져오기까지 자동으로 됩니다(진행률 표시). 자세한 내용은 [tools/converter/README.md](tools/converter/README.md)를 보세요.
 2. **가져오기 (PC)**: 앱에서 "가져오기"를 누르고 inbox의 오디오와 srt 두 파일을 고르거나 끌어다 놓습니다. 한글 해석과 화자 이름이 Gemini로 자동으로 만들어집니다. 회의 녹화 영상을 같이 보고 싶으면 오디오 대신 영상을 고르면 됩니다(영상은 폰으로 보내지 않음).
 3. **공부 (PC)**: 문장 카드에서 ❓를 누르면 문장 설명이 나오고, 문장 일부를 드래그한 뒤 누르면 구절 설명이 나옵니다. 설명이 빗나가면 "빗나갔어요"를 눌러 한 줄로 알려 주세요. 단축키는 Space(재생), ←→(되감기·앞으로), ↑↓(이전·다음 문장), R(문장 반복), A/B(구간), M(❓), S(★)입니다.
 4. **폰으로 보내기**: 오른쪽 위 구름 버튼 → "이 레슨 폰으로 보내기". 오디오와 레슨 파일이 Google Drive의 "Listening Lab" 폴더에 올라갑니다. 이후 ★·설명·재생 위치·복습 기록은 양쪽이 자동으로 맞춰집니다(로그인은 1시간마다 구름 버튼으로 갱신).

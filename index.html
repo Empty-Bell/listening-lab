@@ -22,6 +22,11 @@
   <button id="bSettings" class="btn icon" aria-label="설정" title="설정">⚙︎</button>
 </header>
 
+<div class="job" id="job" hidden>
+  <div class="jobtop"><b id="jobTitle">유튜브 가져오기</b><span class="grow"></span><span id="jobPct" class="status"></span><button class="lnk" id="jobHide">숨기기</button></div>
+  <div class="jobbar"><i id="jobBar"></i></div>
+  <div class="status" id="jobMsg"></div>
+</div>
 <main id="app">
   <section id="empty" class="empty">
     <div class="drop" id="drop">
@@ -80,6 +85,9 @@
 <dialog id="dImport">
   <form method="dialog" class="dlg">
     <h2>가져오기</h2>
+    <label class="field" id="ytField">유튜브 링크<input id="fYt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…"></label>
+    <p class="hint" id="ytHint">링크를 넣으면 이 PC의 변환 서버가 오디오를 받고 자막(화자 구분)을 만들어 바로 가져와요. 아래 파일 칸은 비워 두세요.</p>
+    <p class="or">또는 변환기로 만든 파일</p>
     <label class="field">오디오 또는 영상<input type="file" id="fMedia" accept="audio/*,video/*,.webm,.opus,.m4a,.mp3,.mp4,.mkv"></label>
     <label class="field">자막 (srt, vtt)<input type="file" id="fSrt" accept=".srt,.vtt,text/plain"></label>
     <label class="field">제목<input id="fTitle" placeholder="파일 이름으로 자동"></label>

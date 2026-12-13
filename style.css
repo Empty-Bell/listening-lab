@@ -126,6 +126,13 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .btn.icon.dot { position: relative; }
 .btn.icon.dot::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--star); }
 .card .ctx { display: none; }
+.or { font-size: 12px; color: var(--mute); margin: 6px 0 0; border-top: 1px solid var(--line); padding-top: 10px; }
+.job { background: var(--card); border-bottom: 1px solid var(--line); padding: 8px 18px 10px; display: flex; flex-direction: column; gap: 5px; }
+.jobtop { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.jobtop b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobbar { height: 4px; background: var(--fill); border-radius: 99px; overflow: hidden; }
+.jobbar i { display: block; height: 100%; width: 0; background: var(--acc); border-radius: 99px; transition: width .6s; }
+.job.err .jobbar i { background: #d70015; }
 .rv { gap: 12px; }
 .rvhead { display: flex; align-items: center; gap: 10px; }
 .rvhead h2 { margin: 0; }

@@ -468,7 +468,13 @@ if ('mediaSession' in navigator) {
 }
 
 /* ---------------- import UI ---------------- */
-function openImport() { $('#fMedia').value = ''; $('#fSrt').value = ''; $('#fTitle').value = ''; $('#dImport').showModal(); }
+const IS_PHONE = /Android|iPhone|iPad/i.test(navigator.userAgent);
+function openImport() {
+  $('#fMedia').value = ''; $('#fSrt').value = ''; $('#fTitle').value = ''; $('#fYt').value = '';
+  $('#fYt').disabled = IS_PHONE;
+  $('#ytHint').textContent = IS_PHONE ? '유튜브 링크 가져오기는 PC에서 해 주세요. PC에서 만든 레슨은 Drive 동기화로 폰에 와요.' : '링크를 넣으면 이 PC의 변환 서버가 오디오를 받고 자막(화자 구분)을 만들어 바로 가져와요. 아래 파일 칸은 비워 두세요.';
+  $('#dImport').showModal();
+}
 $('#bImport').onclick = openImport; $('#bImport2').onclick = openImport;
 $('#fMedia').setAttribute('multiple', '');
 $('#fMedia').addEventListener('change', () => {
@@ -481,6 +487,8 @@ $('#fMedia').addEventListener('change', () => {
 });
 $('#dImport').addEventListener('close', () => {
   if ($('#dImport').returnValue !== 'ok') return;
+  const yt = $('#fYt').value.trim();
+  if (yt) return ytImport(yt, $('#fTitle').value.trim());
   importFiles($('#fMedia').files[0], $('#fSrt').files[0], $('#fTitle').value).catch(e => toast('가져오지 못했어요: ' + e.message));
 });
 // drag both files onto the window
@@ -494,6 +502,61 @@ document.addEventListener('drop', e => {
   importFiles(m, srt, '').catch(err => toast('가져오지 못했어요: ' + err.message));
 });
 $('#lessonSel').addEventListener('change', () => { const id = $('#lessonSel').value; if (id) { vid.pause(); openLesson(id); } });
+
+/* ---------------- YouTube via the local PC server (tools/converter/server.ps1) ---------------- */
+const LOCAL = 'http://127.0.0.1:8790';
+let jobT = null;
+function jobUI(st) {
+  const box = $('#job'); box.hidden = false; box.classList.toggle('err', st.state === 'error');
+  $('#jobTitle').textContent = st.title || '유튜브 가져오기';
+  $('#jobPct').textContent = st.state === 'error' ? '실패' : `${Math.round(st.pct)}%`;
+  $('#jobBar').style.width = `${st.state === 'error' ? 100 : st.pct}%`;
+  $('#jobMsg').textContent = st.msg || '';
+}
+$('#jobHide').onclick = () => { $('#job').hidden = true; };
+async function ytImport(url, title) {
+  if (!/^https:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(url)) return toast('유튜브 링크가 아닌 것 같아요.');
+  jobUI({ pct: 0, msg: 'PC 변환 서버에 연결하는 중…', title: '유튜브 가져오기' });
+  try { const r = await fetch(LOCAL + '/ping'); if (!r.ok) throw 0; }
+  catch { jobUI({ state: 'error', pct: 0, title: '유튜브 가져오기', msg: 'PC 변환 서버가 꺼져 있어요. ListeningLab\\converter의 "리스닝랩_서버.bat"을 실행한 뒤 다시 해 주세요. Chrome이 "로컬 네트워크 접근"을 물으면 허용해 주세요.' }); return; }
+  try {
+    const r = await fetch(LOCAL + '/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status);
+    settings.set('ytJob', { id: j.id, title });
+    pollJob();
+  } catch (e) { jobUI({ state: 'error', pct: 0, msg: '변환을 시작하지 못했어요: ' + e.message }); }
+}
+function overall(st) {
+  if (st.state === 'done') return 100;
+  if (st.stage === 'download') return st.pct * 0.3;
+  if (st.stage === 'compress') return 32;
+  if (st.stage === 'transcribe') { const est = Math.max(20, (st.dur || 300) * 0.2); return 35 + Math.min(62, (st.stageSince || 0) / est * 62); }
+  return 2;
+}
+async function pollJob() {
+  clearTimeout(jobT);
+  const job = settings.get('ytJob', null); if (!job) return;
+  let st;
+  try { const r = await fetch(`${LOCAL}/jobs/${job.id}`); if (r.status === 404) { settings.set('ytJob', null); $('#job').hidden = true; return; } st = await r.json(); }
+  catch { jobUI({ state: 'error', pct: 0, msg: 'PC 변환 서버와 연결이 끊겼어요. 서버를 다시 켜면 이어서 확인해요.' }); jobT = setTimeout(pollJob, 5000); return; }
+  const msg = st.stage === 'download' ? `유튜브 오디오 받는 중 ${st.pct}%` : st.stage === 'compress' ? '오디오 압축 중' : st.stage === 'transcribe' ? `자막 만드는 중 (Vibe, 화자 구분) · ${Math.floor((st.stageSince || 0) / 60)}분 ${(st.stageSince || 0) % 60}초 경과` : (st.msg || '준비 중 (처음엔 yt-dlp를 내려받아요)');
+  if (st.state === 'error') { settings.set('ytJob', null); jobUI({ state: 'error', pct: 0, msg: '변환 실패: ' + st.msg }); return; }
+  if (st.state === 'done') {
+    jobUI({ pct: 100, msg: '레슨으로 가져오는 중…' });
+    try {
+      const [a, sr] = await Promise.all([fetch(`${LOCAL}/file?name=${encodeURIComponent(st.audio)}`), fetch(`${LOCAL}/file?name=${encodeURIComponent(st.srt)}`)]);
+      if (!a.ok || !sr.ok) throw new Error('결과 파일을 받지 못했어요.');
+      const audio = new File([await a.blob()], st.audio, { type: 'audio/webm' });
+      const srt = new File([await sr.text()], st.srt, { type: 'text/plain' });
+      settings.set('ytJob', null);
+      await importFiles(audio, srt, job.title || '');
+      jobUI({ pct: 100, msg: '완료! 레슨을 열었어요.' }); setTimeout(() => { $('#job').hidden = true; }, 4000);
+    } catch (e) { jobUI({ state: 'error', pct: 100, msg: e.message }); }
+    return;
+  }
+  jobUI({ pct: overall(st), msg });
+  jobT = setTimeout(pollJob, 1500);
+}
 
 /* ---------------- settings ---------------- */
 $('#sModel').innerHTML = GEMINI_MODELS.map(m => `<option>${m}</option>`).join('');
@@ -715,6 +778,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   const last = settings.get('lastLesson', '');
   if (last && S.list.some(l => l.id === last)) { $('#lessonSel').value = last; await openLesson(last); }
   if (drive.signedIn()) runSync({ quiet: true }); else cloudDot();
+  if (settings.get('ytJob', null)) pollJob();
   if (!settings.get('geminiKey', '') && provider() === 'gemini') setTimeout(() => keyHint(), 800);
 })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
