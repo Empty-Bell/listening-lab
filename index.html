@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Listening Lab</title>
+<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Listening Lab</h1>
+  <select id="lessonSel" aria-label="레슨 고르기"></select>
+  <div class="grow"></div>
+  <span id="aiStatus" class="status" aria-live="polite"></span>
+  <button id="bImport" class="btn pri">가져오기</button>
+  <button id="bSettings" class="btn icon" aria-label="설정" title="설정">⚙︎</button>
+</header>
+
+<main id="app">
+  <section id="empty" class="empty">
+    <div class="drop" id="drop">
+      <b>오디오·영상과 자막(srt)을 열어 주세요</b>
+      <p>PC 변환기가 만든 <code>ListeningLab\inbox</code>의 두 파일을 끌어다 놓거나 "가져오기"를 누르세요.</p>
+      <button class="btn pri" id="bImport2">가져오기</button>
+    </div>
+  </section>
+
+  <section id="study" class="study" hidden>
+    <div class="stage">
+      <div class="media" id="mediaBox">
+        <video id="vid" playsinline preload="auto"></video>
+        <div class="art" id="art"><span>🎧</span><b id="artTitle"></b></div>
+        <button class="btn relink" id="bRelink" hidden>영상 파일 다시 열기</button>
+      </div>
+      <div class="tl">
+        <span id="tCur" class="tt">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="재생 위치">
+        <span id="tDur" class="tt">0:00</span>
+      </div>
+      <div class="ctrl">
+        <button class="btn icon" id="bPrev" title="이전 문장 (↑)">⏮</button>
+        <button class="btn icon" id="bBack" title="되감기 (←)">↺</button>
+        <button class="btn play" id="bPlay" title="재생 (Space)">▶</button>
+        <button class="btn icon" id="bFwd" title="앞으로 (→)">↻</button>
+        <button class="btn icon" id="bNext" title="다음 문장 (↓)">⏭</button>
+        <span class="sep"></span>
+        <button class="btn" id="bRepeat" title="지금 문장 반복 (R)">🔁 문장</button>
+        <button class="btn" id="bA" title="구간 시작 (A)">A</button>
+        <button class="btn" id="bB" title="구간 끝 (B)">B</button>
+        <span class="grow"></span>
+        <label class="mini">되감기 <select id="stepSel"><option>1</option><option selected>2</option><option>3</option><option>5</option><option>10</option></select>초</label>
+        <label class="mini">속도 <select id="rateSel"><option>0.7</option><option>0.8</option><option>0.9</option><option selected>1</option><option>1.1</option><option>1.25</option></select></label>
+      </div>
+      <article class="card" id="card"></article>
+    </div>
+    <aside class="script">
+      <div class="scriptbar">
+        <b>스크립트</b><span id="trInfo" class="status"></span>
+        <span class="grow"></span>
+        <button class="lnk" id="bNames">화자 이름</button>
+        <label class="mini"><input type="checkbox" id="showNm"> 숨긴 줄 보기</label>
+      </div>
+      <ol id="lines" class="lines"></ol>
+    </aside>
+  </section>
+</main>
+
+<dialog id="dImport">
+  <form method="dialog" class="dlg">
+    <h2>가져오기</h2>
+    <label class="field">오디오 또는 영상<input type="file" id="fMedia" accept="audio/*,video/*,.webm,.opus,.m4a,.mp3,.mp4,.mkv"></label>
+    <label class="field">자막 (srt, vtt)<input type="file" id="fSrt" accept=".srt,.vtt,text/plain"></label>
+    <label class="field">제목<input id="fTitle" placeholder="파일 이름으로 자동"></label>
+    <p class="hint">한 번에 두 파일을 함께 골라도 돼요. 영상 파일은 이 PC 브라우저에만 저장되고 어디에도 올라가지 않아요.</p>
+    <div class="row"><button class="btn" value="cancel">취소</button><button class="btn pri" id="bDoImport" value="ok">만들기</button></div>
+  </form>
+</dialog>
+
+<dialog id="dSettings">
+  <form method="dialog" class="dlg">
+    <h2>설정</h2>
+    <fieldset class="seg">
+      <legend>해석·설명 만들기</legend>
+      <label><input type="radio" name="prov" value="gemini"> Gemini 무료 API (자동)</label>
+      <label><input type="radio" name="prov" value="claude"> Claude 대화창에 복사·붙여넣기</label>
+    </fieldset>
+    <label class="field">Gemini API 키 <input id="sKey" type="password" autocomplete="off" placeholder="AI Studio에서 만든 키"></label>
+    <p class="hint">키는 이 기기 브라우저에만 저장돼요. 한도에 걸리면 다음 모델로 자동으로 넘어가요.</p>
+    <label class="field">먼저 쓸 모델 <select id="sModel"></select></label>
+    <p class="hint" id="sLast"></p>
+    <div class="row"><button class="btn" id="bTestKey" type="button">키 시험</button><span class="grow"></span><button class="btn pri" value="ok">닫기</button></div>
+  </form>
+</dialog>
+
+<dialog id="dManual">
+  <form method="dialog" class="dlg wide">
+    <h2>Claude로 만들기</h2>
+    <p class="hint" id="mWhy"></p>
+    <ol class="steps"><li>아래 내용을 복사해 Claude 대화창에 붙여넣으세요.</li><li>Claude가 준 JSON을 그대로 아래 칸에 붙여넣으세요.</li></ol>
+    <textarea id="mPrompt" rows="7" readonly></textarea>
+    <div class="row"><button class="btn" type="button" id="bCopyPrompt">프롬프트 복사</button></div>
+    <textarea id="mAnswer" rows="6" placeholder="Claude의 JSON 답변을 여기에 붙여넣기"></textarea>
+    <div class="row"><button class="btn" value="cancel">그만두기</button><button class="btn pri" value="ok">적용</button></div>
+  </form>
+</dialog>
+
+<dialog id="dNames">
+  <form method="dialog" class="dlg">
+    <h2>화자 이름</h2>
+    <div id="namesBox"></div>
+    <div class="row"><button class="btn" type="button" id="bGuessNames">AI로 추정</button><span class="grow"></span><button class="btn" value="cancel">취소</button><button class="btn pri" value="ok">저장</button></div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
