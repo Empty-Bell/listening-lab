@@ -231,10 +231,14 @@ async function translateAll() {
       const at = L.sents.indexOf(batch[0]);
       const before = L.sents.slice(Math.max(0, at - 3), at).map(x => x.en).join(' ');
       const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), { manual: manualAsk, onStatus: status });
-      for (const it of (r?.items || [])) {
-        const s = L.sents.find(x => x.id === it?.id); if (!s) continue;
-        if (it.junk) s.nm = true; else if (it.ko) s.ko = String(it.ko);
+      // Gemini sometimes returns a bare array instead of {items:[...]}
+      const items = Array.isArray(r) ? r : (r?.items || r?.lines || []);
+      let got = 0;
+      for (const it of items) {
+        const s = L.sents.find(x => x.id === String(it?.id ?? '')); if (!s) continue;
+        if (it.junk) { s.nm = true; got++; } else if (it.ko) { s.ko = String(it.ko); got++; }
       }
+      if (!got) throw new Error('해석 응답을 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.');
       S.tr.done = Math.min(todo.length, k + BATCH);
       saveSoon(L); renderLines(); renderCard();
     }
@@ -251,7 +255,7 @@ async function guessNames(auto) {
   const lines = L.sents.filter(s => s.spk && !s.nm).slice(0, 160).map(s => `${s.spk}: ${s.en}`);
   try {
     const r = await askJSON(namesPrompt({ title: L.title, lines }), { manual: auto ? undefined : manualAsk, onStatus: status });
-    for (const [k, v] of Object.entries(r?.names || {})) if (spks.includes(k) && v) L.names[k] = String(v).slice(0, 24);
+    for (const [k, v] of Object.entries(r?.names || r || {})) if (spks.includes(k) && v) L.names[k] = String(v).slice(0, 24);
     saveSoon(L); renderLines(); renderCard();
     if (!auto) fillNames();
   } catch (e) { if (e.code === 'no_key') { if (!auto) keyHint(true); } else if (!auto && e.message !== 'cancel') toast(e.message); }
