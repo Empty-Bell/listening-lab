@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Listening Lab · M0 검증</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#f5f5f7">
+<link rel="stylesheet" href="style.css">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>M0 검증</h1>
+    <p class="sub">폰 백그라운드 재생 · 이어폰 버튼 · 문장 경계 · Drive 공유</p>
+  </header>
+
+  <section class="card">
+    <h2>1. 파일 열기</h2>
+    <label class="file">오디오 <input type="file" id="audioFile" accept="audio/*,video/*,.webm,.opus,.ogg,.m4a,.mp3"></label>
+    <label class="file">자막(srt, 선택) <input type="file" id="srtFile" accept=".srt,.vtt,text/plain"></label>
+    <p class="hint" id="fileInfo">자막이 없으면 5초 단위 가짜 문장으로 시험해요.</p>
+  </section>
+
+  <section class="card">
+    <h2>2. 듣기</h2>
+    <div id="cue" class="cue">파일을 열어 주세요</div>
+    <div class="meta"><span id="cueIdx">–</span><span id="clock">0:00</span></div>
+    <div class="row">
+      <button id="btnBack" title="지금 문장 처음부터">↺ 다시</button>
+      <button id="btnPlay" class="primary">재생</button>
+      <button id="btnMark" title="문장 표시">★ 표시</button>
+    </div>
+    <div class="row opts">
+      <label>표시음
+        <select id="earcon">
+          <option value="audio">짧은 효과음</option>
+          <option value="webaudio">WebAudio 효과음</option>
+          <option value="none">없음</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="loopMode"> 지금 문장 반복</label>
+    </div>
+    <audio id="player" preload="auto"></audio>
+  </section>
+
+  <section class="card">
+    <h2>3. 결과</h2>
+    <div id="summary" class="summary"></div>
+    <div class="row">
+      <button id="btnRefresh">새로고침</button>
+      <button id="btnCopy">로그 복사</button>
+      <button id="btnClear" class="quiet">로그 지우기</button>
+    </div>
+    <ol id="log" class="log"></ol>
+  </section>
+
+  <section class="card">
+    <h2>4. Google Drive 공유</h2>
+    <label class="field">OAuth 클라이언트 ID
+      <input id="clientId" placeholder="....apps.googleusercontent.com" autocomplete="off">
+    </label>
+    <div class="row">
+      <button id="btnSignIn">Google 로그인</button>
+      <button id="btnPing">테스트 파일 올리기</button>
+      <button id="btnUploadAudio">열린 오디오 올리기</button>
+    </div>
+    <div class="row">
+      <button id="btnList">Drive 목록 보기</button>
+    </div>
+    <p class="hint" id="driveStatus">PC에서 올린 파일이 폰 목록에 보이면 공유 성공이에요.</p>
+    <ul id="driveList" class="drive"></ul>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
