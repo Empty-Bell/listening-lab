@@ -29,6 +29,8 @@ export function merge(a, b) {
     if (!o || score(n) > score(o)) notes.set(n.id, n);
   }
   m.notes = [...notes.values()].sort((x, y) => x.created - y.created);
+  m.review = { ...(a.review || {}) };
+  for (const [k, v] of Object.entries(b.review || {})) if (!m.review[k] || (v.at || 0) > (m.review[k].at || 0)) m.review[k] = v;
   if ((b.posAt || 0) > (a.posAt || 0)) { m.pos = b.pos; m.posAt = b.posAt; } else { m.pos = a.pos; m.posAt = a.posAt; }
   m.upd = Math.max(a.upd || 0, b.upd || 0);
   m.drive = a.drive || b.drive;

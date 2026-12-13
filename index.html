@@ -17,6 +17,7 @@
   <div class="grow"></div>
   <span id="aiStatus" class="status" aria-live="polite"></span>
   <button id="bImport" class="btn pri">가져오기</button>
+  <button id="bReview" class="btn" title="복습" hidden>복습</button>
   <button id="bCloud" class="btn icon" aria-label="Drive 동기화" title="Drive 동기화"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5H7z"/></svg></button>
   <button id="bSettings" class="btn icon" aria-label="설정" title="설정">⚙︎</button>
 </header>
@@ -113,6 +114,13 @@
     <div class="row"><button class="btn" type="button" id="bCopyPrompt">프롬프트 복사</button></div>
     <textarea id="mAnswer" rows="6" placeholder="Claude의 JSON 답변을 여기에 붙여넣기"></textarea>
     <div class="row"><button class="btn" value="cancel">그만두기</button><button class="btn pri" value="ok">적용</button></div>
+  </form>
+</dialog>
+
+<dialog id="dReview">
+  <form method="dialog" class="dlg rv">
+    <div class="rvhead"><h2>복습</h2><span class="status" id="rvProg"></span><span class="grow"></span><button class="btn icon" value="close" aria-label="닫기">✕</button></div>
+    <div id="rvBody"></div>
   </form>
 </dialog>
 

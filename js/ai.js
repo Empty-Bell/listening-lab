@@ -149,3 +149,23 @@ export function cleanX(g, kind) {
   if (kind === 'phrase') return { meaning: String(g.meaning || ''), image: arr(g.image).map(String).slice(0, 3), here: String(g.here || ''), patterns: arr(g.patterns).filter(v => v && v.e).map(v => ({ e: String(v.e), k: String(v.k || ''), x: String(v.x || ''), xk: String(v.xk || '') })).slice(0, 3), uses: arr(g.uses).filter(v => v && v.x).map(v => ({ s: String(v.s || ''), x: String(v.x), xk: String(v.xk || '') })).slice(0, 3), tip: String(g.tip || '') };
   return { diag: String(g.diag || ''), causes: arr(g.causes).filter(v => v && v.t).map(v => ({ t: String(v.t), d: String(v.d || '') })).slice(0, 3), skeleton: String(g.skeleton || ''), gist: arr(g.gist).filter(Array.isArray).map(v => [String(v[0]), String(v[1] || '')]).slice(0, 3), chunks: arr(g.chunks).filter(Array.isArray).map(v => [String(v[0]), String(v[1] || '')]), nuance: String(g.nuance || ''), tip: String(g.tip || '') };
 }
+
+/* ---------------- review ---------------- */
+export function reviewPrompt({ title, items }) {
+  return `A Korean professional studies English listening with "${title}". For each sentence they marked as hard, make review drills that reuse the SAME key expression or structure in NEW situations (business meetings, emails, daily work), not word lists.
+Items (id | sentence | what was hard, if known):
+${items.map(x => `${x.id} | ${x.en}${x.why ? ` | ${x.why}` : ''}${x.focus ? ` | focus phrase: ${x.focus}` : ''}`).join('\n')}
+For each item:
+- "expr": the key expression/structure to practice (short, from the sentence)
+- "en_ko": a new natural English sentence using expr (different topic), with its Korean meaning "ko"
+- "ko_en": a Korean sentence to translate into English using expr, with a natural model answer "en"
+- "note": one short Korean tip on using expr
+Return JSON only: {"items":[{"id":"<id>","expr":"...","en_ko":{"en":"...","ko":"..."},"ko_en":{"ko":"...","en":"..."},"note":"..."}]}`;
+}
+export function checkPrompt({ expr, ko, model, answer }) {
+  return `A Korean learner translated a Korean sentence into English, practicing the expression "${expr}".
+Korean: ${ko}
+Model answer: ${model}
+Learner: ${answer}
+Judge naturalness and meaning, be encouraging but precise. Return JSON only (Korean text): {"ok":true|false,"fix":"corrected natural English (same as learner if fine)","why":"한두 문장 피드백"}`;
+}

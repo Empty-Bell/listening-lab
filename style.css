@@ -126,6 +126,19 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .btn.icon.dot { position: relative; }
 .btn.icon.dot::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--star); }
 .card .ctx { display: none; }
+.rv { gap: 12px; }
+.rvhead { display: flex; align-items: center; gap: 10px; }
+.rvhead h2 { margin: 0; }
+.rvk { font-size: 13px; color: var(--mute); margin: 0 0 6px; }
+.rven { font-size: 19px; line-height: 1.45; margin: 4px 0; }
+.rven b, .rven .en b { color: var(--acc); font-weight: 600; }
+.rvko { color: var(--ink); margin: 4px 0; }
+.rva { border-top: 1px solid var(--line); padding-top: 10px; }
+#rvIn { width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); font-size: 15px; }
+.rvchk { background: var(--fill); padding: 8px 10px; border-radius: 9px; margin: 6px 0 0; font-size: 14px; }
+.rvchk.ok { background: var(--acc-soft); }
+.rvdone { text-align: center; padding: 10px 0; }
+.rvdone b { font-size: 20px; }
 .tabs { display: none; }
 .media audio { display: none; }
 
