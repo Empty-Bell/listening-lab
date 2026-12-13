@@ -31,7 +31,7 @@ async function refreshList(selectId) {
   if (selectId) sel.value = selectId;
 }
 async function openLesson(id) {
-  if (S.L && vid.src) { setPos(); await lessons.put(S.L); }
+  if (S.L) { if (vid.src) setPos(); await lessons.put(S.L); const k = S.list.findIndex(l => l.id === S.L.id); if (k >= 0) S.list[k] = S.L; }
   const L = await lessons.get(id);
   if (!L) return;
   L.stars ||= {}; L.notes ||= []; L.names ||= {}; L.unstars ||= {}; L.delNotes ||= {};
@@ -63,11 +63,12 @@ async function fetchMedia(L) {
   } catch (e) { status(''); toast('오디오를 받지 못했어요: ' + e.message, 4000); return null; }
 }
 /* mark a lesson as edited: save locally and push to Drive soon */
-function touch(L) { L.upd = Date.now(); saveSoon(L); schedulePush(); if (L === S.L) reviewBadge(); }
+function touch(L) { L.upd = Date.now(); saveSoon(L); schedulePush(); reviewBadge(); }
 function setPos() { if (!S.L || !vid.src) return; const p = +vid.currentTime.toFixed(1); if (p !== S.L.pos) { S.L.pos = p; S.L.posAt = Date.now(); } }
 
 async function importFiles(mediaFile, srtFile, title) {
   if (!srtFile) return toast('자막(srt) 파일을 골라 주세요.');
+  if (S.L) await lessons.put(S.L);
   const cues = parseCues(await srtFile.text());
   if (!cues.length) return toast('자막에서 문장을 찾지 못했어요. srt 파일이 맞는지 확인해 주세요.');
   const base = (mediaFile || srtFile).name.replace(/\.[^.]+$/, '');
@@ -517,58 +518,69 @@ $('#bTestKey').onclick = async () => {
   b.disabled = false; b.textContent = '키 시험';
 };
 
-/* ---------------- review: same expression, new sentences ---------------- */
+/* ---------------- review: same expression, new sentences (all lessons) ---------------- */
 const DAY = 864e5, GAPS = [0, 1, 3, 7, 14, 30, 60];
 const hasKey = () => provider() === 'gemini' && !!settings.get('geminiKey', '');
-function reviewItems(L = S.L) {
+function reviewItems(L) {
   if (!L) return [];
   return L.sents.filter(s => !s.nm && (L.stars?.[s.id] || L.notes?.some(n => n.sid === s.id && n.state === 'done')));
 }
 const isDue = (L, s) => { const r = L.review?.[s.id]; return !r || (r.due || 0) <= Date.now(); };
+const allLessons = () => S.list.map(l => (S.L && l.id === S.L.id ? S.L : l));
 function reviewBadge() {
-  const L = S.L, b = $('#bReview'); if (!L) { b.hidden = true; return; }
-  const all = reviewItems(L), due = all.filter(s => isDue(L, s)).length;
-  b.hidden = !all.length; b.textContent = due ? `복습 ${due}` : '복습';
+  const b = $('#bReview'); let all = 0, due = 0;
+  for (const L of allLessons()) { const it = reviewItems(L); all += it.length; due += it.filter(s => isDue(L, s)).length; }
+  b.hidden = !all; b.textContent = due ? `복습 ${due}` : '복습';
   b.classList.toggle('pri', due > 0);
 }
 const RV = { cards: [], i: 0, shown: false, fails: {} };
+const rvAud = new Audio(); let rvEnd = null, rvLid = null;
+rvAud.addEventListener('timeupdate', () => { if (rvEnd != null && rvAud.currentTime >= rvEnd) { rvAud.pause(); rvEnd = null; } });
 $('#bReview').onclick = startReview;
 async function startReview() {
-  const L = S.L; if (!L) return;
-  let items = reviewItems(L).filter(s => isDue(L, s));
-  if (!items.length) items = reviewItems(L).sort((a, b) => (L.review?.[a.id]?.due || 0) - (L.review?.[b.id]?.due || 0));
-  items = items.slice(0, 10);
-  if (!items.length) return toast('★ 표시하거나 ❓ 설명을 본 문장이 복습 대상이에요.');
-  L.review ||= {};
+  if (S.L) { setPos(); await lessons.put(S.L); }
+  await refreshList(S.L?.id);
+  // due sentences from every lesson, current lesson first; if nothing is due, the soonest ones
+  let pool = [];
+  for (const L of allLessons().sort((x, y) => (y === S.L) - (x === S.L))) for (const s of reviewItems(L)) pool.push({ L, s, due: L.review?.[s.id]?.due || 0 });
+  if (!pool.length) return toast('★ 표시하거나 ❓ 설명을 본 문장이 복습 대상이에요.');
+  let items = pool.filter(x => x.due <= Date.now());
+  if (!items.length) items = pool.sort((a, b) => a.due - b.due);
+  items = items.slice(0, 12);
   $('#rvBody').innerHTML = '<p class="hint"><span class="spin"></span> 새 예문을 만드는 중…</p>'; $('#rvProg').textContent = '';
   $('#dReview').showModal(); vid.pause();
-  const need = items.filter(s => !L.review[s.id]?.ex);
-  if (need.length && hasKey()) {
-    try {
-      const r = await askJSON(reviewPrompt({ title: L.title, items: need.map(s => { const ns = L.notes.filter(n => n.sid === s.id && n.state === 'done'); return { id: s.id, en: s.en, why: ns.map(n => n.why).filter(Boolean).join('; '), focus: ns.filter(n => n.kind === 'phrase').map(n => n.phrase).join(', ') }; }) }), { think: 'low', onStatus: m => $('#rvBody').innerHTML = `<p class="hint"><span class="spin"></span> ${esc(m)}</p>` });
-      const arr = Array.isArray(r) ? r : (r?.items || []);
-      for (const x of arr) {
-        if (!x?.id || !x.en_ko?.en || !x.ko_en?.ko) continue;
-        const ex = { expr: String(x.expr || ''), en_ko: { en: String(x.en_ko.en), ko: String(x.en_ko.ko || '') }, ko_en: { ko: String(x.ko_en.ko), en: String(x.ko_en.en || '') }, note: String(x.note || '') };
-        L.review[x.id] = { ...(L.review[x.id] || { box: 0, due: 0 }), ex, at: Date.now() };
-      }
-      touch(L);
-    } catch (e) { toast('새 예문을 만들지 못해 듣기 복습만 해요: ' + e.message, 4000); }
+  if (hasKey()) {
+    for (const L of [...new Set(items.map(x => x.L))]) {
+      L.review ||= {};
+      const need = items.filter(x => x.L === L && !L.review[x.s.id]?.ex).map(x => x.s);
+      if (!need.length) continue;
+      try {
+        const r = await askJSON(reviewPrompt({ title: L.title, items: need.map(s => { const ns = L.notes.filter(n => n.sid === s.id && n.state === 'done'); return { id: s.id, en: s.en, why: ns.map(n => n.why).filter(Boolean).join('; '), focus: ns.filter(n => n.kind === 'phrase').map(n => n.phrase).join(', ') }; }) }), { think: 'low', onStatus: m => $('#rvBody').innerHTML = `<p class="hint"><span class="spin"></span> ${esc(m)}</p>` });
+        for (const x of (Array.isArray(r) ? r : (r?.items || []))) {
+          if (!x?.id || !x.en_ko?.en || !x.ko_en?.ko) continue;
+          const ex = { expr: String(x.expr || ''), en_ko: { en: String(x.en_ko.en), ko: String(x.en_ko.ko || '') }, ko_en: { ko: String(x.ko_en.ko), en: String(x.ko_en.en || '') }, note: String(x.note || '') };
+          L.review[x.id] = { ...(L.review[x.id] || { box: 0, due: 0 }), ex, at: Date.now() };
+        }
+        touch(L);
+      } catch (e) { toast('새 예문을 만들지 못한 문장은 듣기·해석만 해요: ' + e.message, 4000); }
+    }
   }
+  const hasMedia = {};
+  for (const L of new Set(items.map(x => x.L))) hasMedia[L.id] = (L === S.L && !!vid.src) || !!(await media.get(L.id).catch(() => null));
   RV.cards = []; RV.fails = {};
-  for (const s of items) {
-    const ex = L.review[s.id]?.ex;
-    if (vid.src) RV.cards.push({ s, type: 'listen' });
-    if (ex) RV.cards.push({ s, type: 'en_ko', ex }, { s, type: 'ko_en', ex });
-    else if (!vid.src) RV.cards.push({ s, type: 'read' });
+  for (const { L, s } of items) {
+    const ex = L.review?.[s.id]?.ex;
+    if (hasMedia[L.id]) RV.cards.push({ L, s, type: 'listen' });
+    if (ex) RV.cards.push({ L, s, type: 'en_ko', ex }, { L, s, type: 'ko_en', ex });
+    else if (!hasMedia[L.id]) RV.cards.push({ L, s, type: 'read' });
   }
-  RV.i = 0; RV.shown = false; RV.n = items.length; renderReview();
+  RV.i = 0; RV.shown = false; RV.played = false; RV.n = items.length; renderReview();
 }
 const hlExpr = (text, expr) => { const t = esc(text); if (!expr) return t; const e = esc(expr).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); return t.replace(new RegExp(e, 'i'), m => `<b>${m}</b>`); };
 function renderReview() {
   const c = RV.cards[RV.i], body = $('#rvBody');
   if (!c) { body.innerHTML = `<div class="rvdone"><b>끝!</b><p>${RV.n}문장 복습했어요. 맞힌 문장은 다음 복습이 점점 뒤로 밀려요.</p><div class="row"><button class="btn pri" value="close">닫기</button></div></div>`; $('#rvProg').textContent = ''; reviewBadge(); return; }
-  $('#rvProg').textContent = `${RV.i + 1} / ${RV.cards.length}`;
+  $('#rvProg').textContent = `${RV.i + 1} / ${RV.cards.length} · ${c.L.title}`;
   const s = c.s, ko = s.ko ? esc(s.ko) : '';
   let q = '', a = '';
   if (c.type === 'listen') { q = `<p class="rvk">듣고 해석해 보세요</p><button class="btn" type="button" data-rv="play">▶ 다시 듣기</button>`; a = `<p class="rven en">${esc(s.en)}</p><p class="rvko">${ko}</p>`; }
@@ -576,13 +588,22 @@ function renderReview() {
   else if (c.type === 'en_ko') { q = `<p class="rvk">새 예문 해석 · <span class="en">${esc(c.ex.expr)}</span></p><p class="rven en">${hlExpr(c.ex.en_ko.en, c.ex.expr)}</p>`; a = `<p class="rvko">${esc(c.ex.en_ko.ko)}</p>${c.ex.note ? `<p class="hint">💡 ${esc(c.ex.note)}</p>` : ''}`; }
   else { q = `<p class="rvk">영어로 바꿔 보세요 · <span class="en">${esc(c.ex.expr)}</span>를 써서</p><p class="rven">${esc(c.ex.ko_en.ko)}</p><textarea id="rvIn" rows="2" class="en" placeholder="말해 보거나 써 보세요 (선택)"></textarea>${hasKey() ? '<div class="row" style="justify-content:flex-start"><button class="lnk" type="button" data-rv="check">AI로 확인</button></div><div id="rvChk"></div>' : ''}`; a = `<p class="rven en">${hlExpr(c.ex.ko_en.en, c.ex.expr)}</p><p class="hint">원래 문장: <span class="en">${esc(s.en)}</span></p>`; }
   body.innerHTML = `<div class="rvq">${q}</div>${RV.shown ? `<div class="rva">${a}</div><div class="row"><button class="btn" type="button" data-rv="again">다시 볼래요</button><button class="btn pri" type="button" data-rv="good">알겠어요</button></div>` : `<div class="row"><button class="btn pri" type="button" data-rv="show">정답 보기</button></div>`}`;
-  if (c.type === 'listen' && !RV.shown && !RV.played) { RV.played = true; playClip(s); }
+  if (c.type === 'listen' && !RV.shown && !RV.played) { RV.played = true; playClip(c.L, s); }
 }
-function playClip(s) { if (!vid.src) return; S.repeat = false; S.a = S.b = null; S.clipEnd = s.t1 + 0.2; vid.currentTime = Math.max(0, s.t0 - 0.15); vid.play().catch(() => { }); }
+async function playClip(L, s) {
+  if (rvLid !== L.id) {
+    if (rvAud.src && rvAud.dataset.own) URL.revokeObjectURL(rvAud.src);
+    if (L === S.L && vid.src) { rvAud.src = vid.src; delete rvAud.dataset.own; }
+    else { const blob = await media.get(L.id); if (!blob) return; rvAud.src = URL.createObjectURL(blob); rvAud.dataset.own = '1'; }
+    rvLid = L.id;
+    await new Promise(r => rvAud.readyState >= 1 ? r() : rvAud.addEventListener('loadedmetadata', r, { once: true }));
+  }
+  vid.pause(); rvEnd = s.t1 + 0.2; rvAud.currentTime = Math.max(0, s.t0 - 0.15); rvAud.play().catch(() => { });
+}
 $('#rvBody').addEventListener('click', async e => {
   const b = e.target.closest('[data-rv]'); if (!b) return;
-  const c = RV.cards[RV.i], L = S.L, act = b.dataset.rv;
-  if (act === 'play') return playClip(c.s);
+  const c = RV.cards[RV.i], L = c.L, act = b.dataset.rv;
+  if (act === 'play') return playClip(L, c.s);
   if (act === 'show') { RV.shown = true; const v = $('#rvIn')?.value; renderReview(); if (v && $('#rvIn')) $('#rvIn').value = v; return; }
   if (act === 'check') {
     const v = $('#rvIn').value.trim(); if (!v) return toast('먼저 영어 문장을 써 주세요.');
@@ -591,18 +612,19 @@ $('#rvBody').addEventListener('click', async e => {
     catch (err) { $('#rvChk').innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
     return;
   }
-  if (act === 'again') RV.fails[c.s.id] = true;
-  // last card of this sentence: schedule it
+  const key = L.id + ':' + c.s.id;
+  if (act === 'again') RV.fails[key] = true;
   const next = RV.cards[RV.i + 1];
-  if (!next || next.s.id !== c.s.id) {
+  if (!next || next.s.id !== c.s.id || next.L !== L) {   // last card of this sentence: schedule it
+    L.review ||= {};
     const r = L.review[c.s.id] ||= { box: 0, due: 0 };
-    r.box = RV.fails[c.s.id] ? 0 : Math.min((r.box || 0) + 1, GAPS.length - 1);
-    r.due = Date.now() + (RV.fails[c.s.id] ? 10 * 60e3 : GAPS[r.box] * DAY); r.at = Date.now();
+    r.box = RV.fails[key] ? 0 : Math.min((r.box || 0) + 1, GAPS.length - 1);
+    r.due = Date.now() + (RV.fails[key] ? 10 * 60e3 : GAPS[r.box] * DAY); r.at = Date.now();
     touch(L);
   }
   RV.i++; RV.shown = false; RV.played = false; renderReview();
 });
-$('#dReview').addEventListener('close', () => { if (S.clipEnd != null) { vid.pause(); S.clipEnd = null; } reviewBadge(); });
+$('#dReview').addEventListener('close', () => { rvAud.pause(); rvEnd = null; reviewBadge(); });
 
 /* ---------------- earcon (earbud feedback) ---------------- */
 const beepUrl = (() => {
