@@ -230,7 +230,7 @@ async function translateAll() {
       const batch = todo.slice(k, k + BATCH);
       const at = L.sents.indexOf(batch[0]);
       const before = L.sents.slice(Math.max(0, at - 3), at).map(x => x.en).join(' ');
-      const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), { manual: manualAsk, onStatus: status });
+      const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), { manual: manualAsk, onStatus: status, think: 'low' });
       // Gemini sometimes returns a bare array instead of {items:[...]}
       const items = Array.isArray(r) ? r : (r?.items || r?.lines || []);
       let got = 0;
@@ -254,7 +254,7 @@ async function guessNames(auto) {
   if (auto && provider() === 'claude') return;   // don't pop a copy-paste dialog unasked
   const lines = L.sents.filter(s => s.spk && !s.nm).slice(0, 160).map(s => `${s.spk}: ${s.en}`);
   try {
-    const r = await askJSON(namesPrompt({ title: L.title, lines }), { manual: auto ? undefined : manualAsk, onStatus: status });
+    const r = await askJSON(namesPrompt({ title: L.title, lines }), { manual: auto ? undefined : manualAsk, onStatus: status, think: 'low' });
     for (const [k, v] of Object.entries(r?.names || r || {})) if (spks.includes(k) && v) L.names[k] = String(v).slice(0, 24);
     saveSoon(L); renderLines(); renderCard();
     if (!auto) fillNames();

@@ -8,6 +8,7 @@ export const provider = () => settings.get('provider', 'gemini');   // 'gemini' 
 export const geminiKey = () => settings.get('geminiKey', '');
 
 class AIError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
+const noThink = new Set();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function parseJSON(text) {
@@ -19,7 +20,7 @@ function parseJSON(text) {
 }
 
 /** Ask Gemini for JSON. Walks down the model list on quota (429) or unknown model (404). */
-async function gemini(prompt, { onStatus } = {}) {
+async function gemini(prompt, { onStatus, think } = {}) {
   const key = geminiKey();
   if (!key) throw new AIError('설정에서 Gemini API 키를 넣어 주세요.', 'no_key');
   let start = Math.max(0, GEMINI_MODELS.indexOf(settings.get('geminiModel', GEMINI_MODELS[0])));
@@ -31,13 +32,15 @@ async function gemini(prompt, { onStatus } = {}) {
   let lastErr = null;
   for (let mi = start; mi < GEMINI_MODELS.length; mi++) {
     const model = GEMINI_MODELS[mi];
+    let tc = think && !noThink.has(model) ? { thinkingLevel: think } : null;
     for (let attempt = 0; attempt < 3; attempt++) {
       let r;
+      const generationConfig = { responseMimeType: 'application/json', temperature: 0.3, ...(tc ? { thinkingConfig: tc } : {}) };
       try {
         r = await fetch(`${BASE}${model}:generateContent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.3 } }),
+          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
         });
       } catch (e) { lastErr = new AIError('네트워크 오류로 Gemini에 연결하지 못했어요.', 'network'); await sleep(1500); continue; }
       if (r.ok) {
@@ -48,6 +51,8 @@ async function gemini(prompt, { onStatus } = {}) {
         return parseJSON(text);
       }
       const body = await r.text().catch(() => '');
+      // model doesn't accept a thinking level: remember and retry without it
+      if (r.status === 400 && tc && /think/i.test(body)) { noThink.add(model); tc = null; attempt--; continue; }
       if (r.status === 400 && /API key|API_KEY/i.test(body)) throw new AIError('Gemini API 키가 올바르지 않아요. 설정에서 확인해 주세요.', 'bad_key');
       if (r.status === 403) throw new AIError('이 키로는 Gemini를 쓸 수 없어요(403). 키의 사용 제한을 확인해 주세요.', 'forbidden');
       if (r.status === 404) { lastErr = new AIError(`${model} 모델을 찾지 못했어요.`, 'no_model'); break; }
@@ -73,9 +78,9 @@ async function gemini(prompt, { onStatus } = {}) {
  * Main entry. With provider 'claude' (or when Gemini quota runs out and the user agrees),
  * `manual(prompt)` must return the pasted JSON text from a Claude chat.
  */
-export async function askJSON(prompt, { manual, onStatus } = {}) {
+export async function askJSON(prompt, { manual, onStatus, think } = {}) {
   if (provider() === 'claude') return parseJSON(await manual(prompt));
-  try { return await gemini(prompt, { onStatus }); }
+  try { return await gemini(prompt, { onStatus, think }); }
   catch (e) {
     if ((e.code === 'quota' || e.code === 'no_model') && manual) return parseJSON(await manual(prompt, e.message));
     throw e;
