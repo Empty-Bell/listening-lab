@@ -113,7 +113,7 @@ function markCur(scroll = true) {
 }
 $('#lines').addEventListener('click', e => {
   const li = e.target.closest('li[data-i]'); if (!li) return;
-  const i = +li.dataset.i; select(i); seekTo(sents()[i].t0); S.a = S.b = null; updateCtrl();
+  const i = +li.dataset.i; select(i); seekTo(sents()[i].t0, i); S.a = S.b = null; updateCtrl();
 });
 $('#showNm').addEventListener('change', renderLines);
 $('#onlyStar').addEventListener('change', () => { renderLines(); setTab($('#onlyStar').checked ? 'star' : (S.tab === 'star' ? 'script' : S.tab)); });
@@ -181,7 +181,7 @@ function noteHTML(n) {
 }
 $('#card').addEventListener('click', e => {
   if (e.target.closest('[data-reveal]')) { S.reveal = !S.reveal; $('#card').classList.toggle('reveal', S.reveal); return; }
-  const go = e.target.closest('[data-go]'); if (go) { const i = +go.dataset.go; select(i); seekTo(sents()[i].t0 - 0.1); return; }
+  const go = e.target.closest('[data-go]'); if (go) { const i = +go.dataset.go; select(i); seekTo(sents()[i].t0 - 0.1, i); return; }
   const t = e.target.closest('button'); if (!t) return;
   const L = S.L, d = t.dataset;
   if (t.id === 'bAsk') return markHard();
@@ -360,7 +360,7 @@ function manualAsk(prompt, why) {
 $('#bCopyPrompt').onclick = async () => { try { await navigator.clipboard.writeText($('#mPrompt').value); toast('복사했어요. Claude 대화창에 붙여넣으세요.'); } catch { $('#mPrompt').select(); } };
 
 /* ---------------- playback ---------------- */
-function seekTo(t) { S.jumpedAt = Date.now(); if (!vid.src) return; vid.currentTime = Math.max(0, Math.min(t, (vid.duration || t) - 0.05)); }
+function seekTo(t, lock) { S.jumpedAt = Date.now(); S.lock = lock ?? null; if (!vid.src) return; vid.currentTime = Math.max(0, Math.min(t, (vid.duration || t) - 0.05)); }
 function playPause() { if (!vid.src) return toast('먼저 오디오나 영상 파일을 열어 주세요.'); vid.paused ? vid.play().catch(() => { }) : vid.pause(); }
 const step = () => Number($('#stepSel').value);
 function back() { seekTo(vid.currentTime - step()); }
@@ -371,7 +371,7 @@ function stepSentence(d) {
   if (i < 0 || i >= ss.length) return;
   // "previous" while well into the current sentence restarts it first
   if (d < 0 && vid.currentTime - ss[S.cur].t0 > 1.5) i = S.cur;
-  select(i); seekTo(ss[i].t0 - 0.1);
+  select(i); seekTo(ss[i].t0 - 0.1, i);
   if (S.a != null && !S.repeat) { S.a = S.b = null; updateCtrl(); }
 }
 function toggleRepeat() {
@@ -380,7 +380,7 @@ function toggleRepeat() {
   // pressed right after a new sentence began on its own (not after a jump): repeat the one just heard
   if (S.repeat && S.cur > 0 && vid.currentTime - ss[S.cur].t0 < 1.0 && Date.now() - S.jumpedAt > 3000) {
     let j = S.cur - 1; while (j > 0 && !visible(ss[j])) j--;
-    if (visible(ss[j])) { select(j); seekTo(ss[j].t0 - 0.1); }
+    if (visible(ss[j])) { select(j); seekTo(ss[j].t0 - 0.1, j); }
   }
   updateCtrl();
   if (S.repeat && vid.paused && vid.src) vid.play().catch(() => { });
@@ -404,7 +404,12 @@ function tick() {
   if (S.clipEnd != null) { if (t >= S.clipEnd || vid.paused) { if (!vid.paused) vid.pause(); S.clipEnd = null; } return; }
   if (S.repeat && S.cur >= 0) { const s = ss[S.cur]; if (t >= s.t1 + 0.15 || t < s.t0 - 0.6) { vid.currentTime = Math.max(0, s.t0 - 0.1); return; } }
   else if (S.a != null && S.b != null && t >= S.b) { vid.currentTime = S.a; return; }
-  if (!S.repeat) { const i = sentenceAt(ss, t); if (i !== S.cur) { let j = i; if (!visible(ss[j])) { /* keep showing last visible */ } select(j); } }
+  if (!S.repeat) {
+    let i = sentenceAt(ss, t);
+    // after a jump we start 0.1s before the sentence; keep it selected instead of falling back to the previous one
+    if (S.lock != null) { const k = ss[S.lock]; if (k && t >= k.t0 - 0.6 && t < k.t1) i = S.lock; else if (Date.now() - S.jumpedAt > 400) S.lock = null; }
+    if (i !== S.cur) select(i);
+  }
   if (document.visibilityState === 'visible') {
     $('#tCur').textContent = fmtT(t); $('#tDur').textContent = fmtT(vid.duration);
     if (!seeking) $('#seek').value = vid.duration ? Math.round(t / vid.duration * 1000) : 0;
