@@ -525,7 +525,7 @@ async function ytImport(url, title) {
   try {
     const r = await fetch(LOCAL + '/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
     const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status);
-    settings.set('ytJob', { id: j.id, title });
+    settings.set('ytJob', { id: j.id, title }); S.jobMax = 0;
     pollJob();
   } catch (e) { jobUI({ state: 'error', pct: 0, msg: '변환을 시작하지 못했어요: ' + e.message }); }
 }
@@ -558,7 +558,8 @@ async function pollJob() {
     } catch (e) { jobUI({ state: 'error', pct: 100, msg: e.message }); }
     return;
   }
-  jobUI({ pct: overall(st), msg }); $('#job').classList.add('busy');
+  S.jobMax = Math.max(S.jobMax || 0, overall(st));   // never move the bar backwards
+  jobUI({ pct: S.jobMax, msg }); $('#job').classList.add('busy');
   jobT = setTimeout(pollJob, 1500);
 }
 
