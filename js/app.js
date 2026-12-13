@@ -283,7 +283,12 @@ async function explainStarred() {
 function trInfo() {
   const left = sents().filter(s => !s.ko && !s.nm).length;
   const el = $('#trInfo');
-  if (S.tr) el.innerHTML = `<span class="spin"></span> 해석 ${S.tr.done}/${S.tr.total}`;
+  if (S.tr) {
+    const t = S.tr, n = Math.min(t.total, t.done + (t.live || 0)), sec = Math.round((Date.now() - t.t0) / 1000);
+    const rate = n > 0 ? sec / n : 0, left = n > 0 ? Math.max(1, Math.round(rate * (t.total - n))) : 0;
+    el.innerHTML = `<span class="spin"></span> 해석 ${n}/${t.total} · ${sec}초${n > 0 && n < t.total ? ` · 약 ${left}초 남음` : n ? '' : ' · 첫 응답 기다리는 중'}${t.note ? ` · ${esc(t.note)}` : ''}<span class="trbar"><i style="width:${Math.round(n / t.total * 100)}%"></i></span>`;
+    return;
+  }
   else el.innerHTML = left ? `<button class="lnk" id="bTr">해석 없는 문장 ${left}개 번역</button>` : '';
   const b = $('#bTr'); if (b) b.onclick = () => translateAll();
 }
@@ -292,14 +297,16 @@ async function translateAll() {
   const todo = L.sents.filter(s => !s.ko && !s.nm);
   if (!todo.length) return;
   const BATCH = provider() === 'claude' ? 400 : 120;
-  S.tr = { done: 0, total: todo.length }; trInfo(); renderCard();
+  S.tr = { done: 0, total: todo.length, t0: Date.now(), live: 0 }; trInfo(); renderCard();
+  const tick2 = setInterval(trInfo, 1000);
   try {
     for (let k = 0; k < todo.length; k += BATCH) {
       if (S.L !== L) break;
       const batch = todo.slice(k, k + BATCH);
       const at = L.sents.indexOf(batch[0]);
       const before = L.sents.slice(Math.max(0, at - 3), at).map(x => x.en).join(' ');
-      const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), { manual: manualAsk, onStatus: status, think: 'low' });
+      const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), { manual: manualAsk, think: 'low', onStatus: m => { S.tr.note = m; trInfo(); status(m); }, onPartial: txt => { S.tr.live = (txt.match(/"id"\s*:/g) || []).length; S.tr.note = ''; } });
+      S.tr.live = 0;
       // Gemini sometimes returns a bare array instead of {items:[...]}
       const items = Array.isArray(r) ? r : (r?.items || r?.lines || []);
       let got = 0;
@@ -312,7 +319,7 @@ async function translateAll() {
       touch(L); renderLines(); renderCard();
     }
   } catch (e) { if (e.code === 'no_key') keyHint(); else if (e.message !== 'cancel') toast(e.message || '해석을 만들지 못했어요.', 4000); }
-  S.tr = null; status(''); trInfo(); if (S.L === L) { renderLines(); renderCard(); }
+  clearInterval(tick2); S.tr = null; status(''); trInfo(); if (S.L === L) { renderLines(); renderCard(); }
 }
 
 /* ---------------- speaker names ---------------- */

@@ -20,7 +20,7 @@ function parseJSON(text) {
 }
 
 /** Ask Gemini for JSON. Walks down the model list on quota (429) or unknown model (404). */
-async function gemini(prompt, { onStatus, think } = {}) {
+async function gemini(prompt, { onStatus, think, onPartial } = {}) {
   const key = geminiKey();
   if (!key) throw new AIError('설정에서 Gemini API 키를 넣어 주세요.', 'no_key');
   let start = Math.max(0, GEMINI_MODELS.indexOf(settings.get('geminiModel', GEMINI_MODELS[0])));
@@ -37,15 +37,30 @@ async function gemini(prompt, { onStatus, think } = {}) {
       let r;
       const generationConfig = { responseMimeType: 'application/json', temperature: 0.3, ...(tc ? { thinkingConfig: tc } : {}) };
       try {
-        r = await fetch(`${BASE}${model}:generateContent`, {
+        r = await fetch(`${BASE}${model}:${onPartial ? 'streamGenerateContent?alt=sse' : 'generateContent'}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
         });
       } catch (e) { lastErr = new AIError('네트워크 오류로 Gemini에 연결하지 못했어요.', 'network'); await sleep(1500); continue; }
       if (r.ok) {
-        const j = await r.json();
-        const text = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+        let text = '';
+        if (onPartial && r.body) {
+          // server-sent events: each "data:" line is a JSON chunk with the next piece of text
+          const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+          for (;;) {
+            const { done, value } = await rd.read(); if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let k; while ((k = buf.indexOf('\n')) >= 0) {
+              const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
+              if (!line.startsWith('data:')) continue;
+              try { const c = JSON.parse(line.slice(5)); text += c?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || ''; onPartial(text); } catch { }
+            }
+          }
+        } else {
+          const j = await r.json();
+          text = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+        }
         if (!text) { lastErr = new AIError('Gemini가 빈 응답을 보냈어요.', 'empty'); break; }
         settings.set('lastModel', model);
         return parseJSON(text);
@@ -78,9 +93,9 @@ async function gemini(prompt, { onStatus, think } = {}) {
  * Main entry. With provider 'claude' (or when Gemini quota runs out and the user agrees),
  * `manual(prompt)` must return the pasted JSON text from a Claude chat.
  */
-export async function askJSON(prompt, { manual, onStatus, think } = {}) {
+export async function askJSON(prompt, { manual, onStatus, think, onPartial } = {}) {
   if (provider() === 'claude') return parseJSON(await manual(prompt));
-  try { return await gemini(prompt, { onStatus, think }); }
+  try { return await gemini(prompt, { onStatus, think, onPartial }); }
   catch (e) {
     if ((e.code === 'quota' || e.code === 'no_model') && manual) return parseJSON(await manual(prompt, e.message));
     throw e;
