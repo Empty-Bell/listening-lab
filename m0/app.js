@@ -253,7 +253,8 @@ renderSummary(); renderLogTail();
 // ---------- Google Drive (drive.file) ----------
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER = 'Listening Lab M0';
-$('clientId').value = localStorage.getItem('ll-client-id') || '';
+const DEFAULT_CLIENT_ID = '720768358278-s3dtqlsqvqivla5ha281g88fi1ee7tei.apps.googleusercontent.com'; // public OAuth client id (not a secret)
+$('clientId').value = localStorage.getItem('ll-client-id') || DEFAULT_CLIENT_ID;
 $('clientId').addEventListener('change', () => localStorage.setItem('ll-client-id', $('clientId').value.trim()));
 let token = null, tokenExp = 0, tokenClient = null;
 const status = msg => { $('driveStatus').textContent = msg; };
