@@ -93,7 +93,7 @@ function setMetadata() {
   const c = cues[idx];
   navigator.mediaSession.metadata = new MediaMetadata({
     title: c ? c.text.slice(0, 80) : (audioName || 'Listening Lab'),
-    artist: c ? `${marks.has(idx) ? '★ ' : ''}${idx + 1}/${cues.length}${c.speaker ? ' · ' + c.speaker : ''}` : 'Listening Lab',
+    artist: c ? `${$('loopMode').checked ? '🔁 ' : ''}${marks.has(idx) ? '★ ' : ''}${idx + 1}/${cues.length}${c.speaker ? ' · ' + c.speaker : ''}` : 'Listening Lab',
     album: audioName || 'M0',
     artwork: [{ src: new URL('icon.svg', location.href).href, sizes: '512x512', type: 'image/svg+xml' }],
   });
@@ -166,6 +166,20 @@ function mark(src) {
   renderCue();
 }
 
+// "문장 반복" 켜기/끄기: right after a boundary (<1.0s) the previous sentence is the one repeated.
+function toggleLoop(src) {
+  if (!cues.length) return;
+  const on = !$('loopMode').checked;
+  if (on) {
+    let target = idx < 0 ? 0 : idx;
+    if (idx > 0 && audio.currentTime - cues[idx].start < 1.0) { target = idx - 1; idx = target; audio.currentTime = cues[target].start; }
+  }
+  $('loopMode').checked = on;
+  L('loop-toggle', { src, on });
+  earcon(on ? 1 : 2);
+  setMetadata();
+}
+
 $('btnPlay').onclick = () => { initWebAudio(); togglePlay(); };
 $('btnBack').onclick = () => back('screen');
 $('btnMark').onclick = () => { initWebAudio(); mark('screen'); };
@@ -181,8 +195,8 @@ if ('mediaSession' in navigator) {
   const h = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, d => { L('ms:' + action); fn(d); }); } catch { L('ms-unsupported', { action }); } };
   h('play', () => play());
   h('pause', () => pause());
-  h('previoustrack', () => back('earbud'));   // Buds3 Pro: triple pinch
-  h('nexttrack', () => mark('earbud'));       // Buds3 Pro: double pinch
+  h('nexttrack', () => toggleLoop('earbud'));  // Buds3 Pro: double pinch = repeat this sentence on/off
+  h('previoustrack', () => mark('earbud'));    // Buds3 Pro: triple pinch = mark this sentence
   h('seekbackward', d => { audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 5)); });
   h('seekforward', d => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (d.seekOffset || 5)); });
   h('seekto', d => { audio.currentTime = d.seekTime; });
@@ -202,7 +216,8 @@ const beepUrl = (() => {
   for (let k = 0; k < n; k++) { const env = Math.min(1, k / 200, (n - k) / 400); v.setInt16(44 + k * 2, Math.sin(2 * Math.PI * 1320 * k / sr) * 0.35 * env * 32767, true); }
   return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
 })();
-function earcon() {
+function earcon(times = 1) {
+  if (times > 1) setTimeout(() => earcon(times - 1), 180);
   const mode = $('earcon').value;
   const wasPlaying = !audio.paused;
   if (mode === 'audio') { const b = new Audio(beepUrl); b.play().catch(err => L('earcon-failed', { mode, err: String(err) })); }
@@ -226,8 +241,8 @@ function renderSummary() {
   const hiddenCue = cnt(H, 'cue');
   $('summary').innerHTML = `
     <div><b>화면 꺼짐 재생</b> ${ok(hiddenCue > 0, `문장 전환 ${hiddenCue}회 기록됨`, '아직 기록 없음')}</div>
-    <div><b>이어폰 다시 듣기</b>(세 번 꼬집기) 화면 꺼짐 ${cnt(H, 'ms:previoustrack')}회 · 켜짐 ${cnt(V, 'ms:previoustrack')}회</div>
-    <div><b>이어폰 문장 표시</b>(두 번 꼬집기) 화면 꺼짐 ${cnt(H, 'ms:nexttrack')}회 · 켜짐 ${cnt(V, 'ms:nexttrack')}회</div>
+    <div><b>이어폰 문장 반복 켜기/끄기</b>(두 번 꼬집기) 화면 꺼짐 ${cnt(H, 'ms:nexttrack')}회 · 켜짐 ${cnt(V, 'ms:nexttrack')}회</div>
+    <div><b>이어폰 문장 표시</b>(세 번 꼬집기) 화면 꺼짐 ${cnt(H, 'ms:previoustrack')}회 · 켜짐 ${cnt(V, 'ms:previoustrack')}회</div>
     <div><b>표시음 때문에 끊김</b> ${ok(interrupted === 0, '없음', interrupted + '회')}</div>
     <div><b>문장 반복 경계 오차</b> 꺼짐 ${stats(over(H))} · 켜짐 ${stats(over(V))}</div>
     <div><b>꺼짐 중 타이머 최대 지연</b> ${gaps.length ? Math.max(...gaps) + 'ms' : '–'}</div>
