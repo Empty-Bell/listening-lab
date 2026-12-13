@@ -43,18 +43,21 @@ let running = null;
  * Two-way sync of every lesson that is on Drive. `send` = lesson ids to upload for the first time.
  * onLesson(id) is called for lessons that changed locally. Returns {pulled, pushed, added}.
  */
-export function syncAll({ send = [], onStatus, onLesson } = {}) {
+export function syncAll({ send: send0 = [], onStatus, onLesson } = {}) {
+  let send = send0;
   if (running) return running;
   running = (async () => {
     const res = { pulled: 0, pushed: 0, added: 0, removed: 0 };
     onStatus?.('Drive 확인 중…');
     const remote = await drive.listLessons();
     const local = new Map((await lessons.all()).map(l => [l.id, l]));
+    // every lesson made on this device goes to Drive too (audio lessons with their audio, video lessons as script only)
+    send = [...new Set([...send, ...[...local.values()].filter(l => !l.drive?.json && !remote.get(l.id)?.lesson).map(l => l.id)])];
     // first-time sends: audio first, then JSON
     for (const id of send) {
       const L = local.get(id); if (!L || remote.get(id)?.lesson) continue;
       const e = remote.get(id) || {};
-      if (!e.media) {
+      if (!e.media && L.kind === 'audio') {
         const blob = await media.get(id);
         if (blob) { onStatus?.(`오디오 올리는 중… ${(blob.size / 1048576).toFixed(0)}MB`); e.media = await drive.putMedia(id, L.mediaName || `${L.title}.webm`, blob); }
       }

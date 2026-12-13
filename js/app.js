@@ -89,6 +89,7 @@ async function importFiles(mediaFile, srtFile, title) {
   if (S.tmpMedia?.id === L.id) { vid.src = URL.createObjectURL(S.tmpMedia.file); $('#bRelink').hidden = true; }
   const spk = new Set(L.sents.map(s => s.spk).filter(Boolean));
   toast(`문장 ${L.sents.filter(s => !s.nm).length}개${spk.size ? `, 화자 ${spk.size}명` : ''}을 불러왔어요.`);
+  schedulePush();
   if (spk.size > 1) guessNames(true);
 }
 
@@ -769,7 +770,7 @@ function schedulePush(posOnly) {
   clearTimeout(pushT); pushT = setTimeout(() => runSync({ quiet: true }), posOnly ? 1500 : 5000);
 }
 function cloudDot() {
-  const pending = S.list.some(l => l.drive && (l.upd || 0) > (l.drive.pushed || 0)) || (S.L?.drive && (S.L.upd || 0) > (S.L.drive.pushed || 0));
+  const pending = S.list.some(l => !l.drive?.json || (l.upd || 0) > (l.drive.pushed || 0)) || (S.L?.drive && (S.L.upd || 0) > (S.L.drive.pushed || 0));
   $('#bCloud').classList.toggle('dot', !!((!drive.signedIn() && drive.everSignedIn()) || pending));
   $('#bCloud').title = drive.signedIn() ? 'Drive 동기화' : 'Drive 동기화 (눌러서 로그인)';
 }
@@ -809,8 +810,8 @@ function syncInfo() {
   $('#syncWho').textContent = drive.signedIn() ? 'Google Drive에 연결됨' : drive.everSignedIn() ? '로그인이 만료됐어요. 아래 버튼을 누르면 다시 연결돼요.' : 'Google 계정으로 로그인하면 PC와 폰이 같은 레슨을 써요.';
   $('#syncLast').textContent = last ? `마지막 동기화 ${new Date(last).toLocaleString()}` : '';
   const onDrive = !!L?.drive?.json;
-  $('#bSend').hidden = !L || onDrive;
-  $('#syncLesson').textContent = !L ? '' : onDrive ? `"${L.title}"은(는) Drive에 있어요. 표시·설명·재생 위치가 자동으로 맞춰져요.` : L.kind === 'audio' ? `"${L.title}"은(는) 아직 이 기기에만 있어요.` : '영상 레슨은 올리지 않아요. 변환기가 만든 오디오로 가져오면 폰으로 보낼 수 있어요.';
+  $('#bSend').hidden = true;   // every lesson is uploaded on sync now
+  $('#syncLesson').textContent = !L ? '' : onDrive ? `"${L.title}"은(는) Drive에 있어요. 표시·설명·재생 위치가 자동으로 맞춰져요.` : L.kind === 'audio' ? `"${L.title}"은(는) 다음 동기화 때 오디오와 함께 Drive에 올라가요.` : `"${L.title}"은(는) 영상이라 스크립트·해석·표시만 올라가요. 폰에서 들으려면 변환기가 만든 오디오로 가져오세요.`;
   if (L && !onDrive && L.kind !== 'audio') $('#bSend').hidden = true;
   $('#bSyncNow').textContent = drive.signedIn() ? '지금 동기화' : '로그인하고 동기화';
 }
