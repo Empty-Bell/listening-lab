@@ -66,7 +66,7 @@ async function gemini(prompt, { onStatus, think } = {}) {
         await sleep(wait * 1000);
         continue;
       }
-      if (r.status >= 500) { lastErr = new AIError(`Gemini 서버 오류(${r.status})`, 'server'); await sleep(3000); continue; }
+      if (r.status >= 500) { lastErr = new AIError(`Gemini 서버 오류(${r.status})`, 'server'); onStatus?.(`Gemini 서버가 바빠요(${r.status}), 다시 시도 ${attempt + 1}/3`); await sleep(3000); continue; }
       throw new AIError(`Gemini 오류 ${r.status}: ${body.slice(0, 200)}`, 'http');
     }
     if (mi + 1 < GEMINI_MODELS.length) onStatus?.(`${GEMINI_MODELS[mi + 1]}(으)로 바꿔서 시도`);

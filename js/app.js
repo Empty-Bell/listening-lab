@@ -172,7 +172,7 @@ function renderCard() {
     ${notes.slice().reverse().map(n => noteHTML(n)).join('')}${ss[ni] ? `<p class="ctx en next" data-go="${ni}">${esc(ss[ni].en)}</p>` : ''}`;
 }
 function noteHTML(n) {
-  if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'}</div>`;
+  if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'} <small class="status">${n.msg ? esc(n.msg) : '보통 1분 안팎 걸려요'}</small></div>`;
   if (n.state === 'error') return `<div class="xp"><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>설명을 만들지 못했어요. <button class="lnk" data-retry="${n.id}">다시 시도</button> <button class="lnk" data-del="${n.id}">지우기</button></div>`;
   return `<div class="xp"><div><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>${n.why ? `<span class="gw">${esc(n.why)}</span>` : ''}</div>${xpHTML(n)}
     ${n.fb ? `<textarea id="fb_${n.id}" rows="2" placeholder="빗나간 점이나 더 궁금한 점 (예: 해석은 알겠는데 소리가 안 들렸어)"></textarea><div class="row"><button class="btn" data-fbx="${n.id}">취소</button><button class="btn pri" data-refine="${n.id}">이걸로 다시 설명</button></div>`
@@ -208,9 +208,17 @@ function ctxLines(i, back, fwd) {
   const ss = sents(); const f = x => `${x.spk ? spkName(x.spk) + ': ' : ''}${x.en}`;
   return { before: ss.slice(Math.max(0, i - back), i).filter(x => !x.nm).map(f).join('\n'), after: ss.slice(i + 1, i + 1 + fwd).filter(x => !x.nm).map(f).join('\n') };
 }
+// widen a dragged selection to whole words ("hin applian" -> "within appliance")
+function wordSpan(text, pick) {
+  let a = text.indexOf(pick), b = a + pick.length; if (a < 0) return pick;
+  const w = c => /[\w'’-]/.test(c || '');
+  while (a > 0 && w(text[a - 1]) && w(text[a])) a--;
+  while (b < text.length && w(text[b]) && w(text[b - 1])) b++;
+  return text.slice(a, b).trim();
+}
 function markHard() {
   const s = sents()[S.cur]; if (!s) return;
-  const focus = S.pick && s.en.includes(S.pick) ? S.pick : '';
+  const focus = S.pick && s.en.includes(S.pick) ? wordSpan(s.en, S.pick) : '';
   S.pick = ''; try { getSelection().removeAllRanges(); } catch { }
   const kind = focus ? 'phrase' : 'sentence';
   const dup = S.L.notes.find(x => x.sid === s.id && x.kind === kind && (kind === 'sentence' || x.phrase.toLowerCase() === focus.toLowerCase()) && x.state === 'done');
@@ -221,14 +229,14 @@ function markHard() {
 }
 async function runExplain(n, feedback, auto) {
   const L = S.L; const i = L.sents.findIndex(x => x.id === n.sid); const s = L.sents[i];
-  n.state = 'guessing'; renderCard();
+  n.state = 'guessing'; delete n.msg; renderCard();
   const c = ctxLines(i, 5, 3);
   const prompt = explainPrompt({ title: L.title, profile: profile(), before: c.before, after: c.after, sentence: s.en, spk: spkName(s.spk), ko: s.ko, focus: n.kind === 'phrase' ? n.phrase : '', feedback: feedback ? `${feedback}${n.why ? ` (earlier guess: ${n.why})` : ''}` : '' });
   try {
-    const g = await askJSON(prompt, { manual: auto ? undefined : manualAsk, onStatus: status });
+    const g = await askJSON(prompt, { manual: auto ? undefined : manualAsk, think: 'medium', onStatus: m => { n.msg = m; if (L === S.L && !auto) renderCard(); status(m); } });
     const x = cleanX(g, n.kind);
     if (!x) throw new Error('empty');
-    n.x = x; n.why = String(g.reason || n.why || ''); n.state = 'done'; n.at = Date.now();
+    n.x = x; n.why = String(g.reason || n.why || ''); n.state = 'done'; n.at = Date.now(); delete n.msg;
     if (!L.stars[s.id]) { L.stars[s.id] = Date.now(); if (L === S.L) renderLines(); }
     if (n.why) { const p = settings.get('profile', []); p.push({ phrase: n.phrase.slice(0, 80), why: n.why, fb: !!feedback }); settings.set('profile', p.slice(-60)); }
   } catch (e) {
@@ -310,7 +318,8 @@ async function translateAll() {
 async function guessNames(auto) {
   const L = S.L; if (!L) return;
   const spks = [...new Set(L.sents.map(s => s.spk).filter(Boolean))];
-  if (spks.length < 2 || (auto && Object.keys(L.names).length)) return;
+  if (!spks.length) { if (!auto) toast('이 자막에는 화자 표시가 없어요.'); return; }
+  if ((auto && spks.length < 2) || (auto && Object.keys(L.names).length)) return;
   if (auto && provider() === 'claude') return;   // don't pop a copy-paste dialog unasked
   const lines = L.sents.filter(s => s.spk && !s.nm).slice(0, 160).map(s => `${s.spk}: ${s.en}`);
   try {
