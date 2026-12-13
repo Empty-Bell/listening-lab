@@ -113,15 +113,15 @@ while ($true) {
     if ($r.method -eq 'OPTIONS') { Send $r.stream 204 $null 'text/plain' $o; continue }
     Write-Host "$(Get-Date -Format 'HH:mm:ss') $($r.method) $path"
     switch -Regex ($path) {
-      '^/ping$' { Send $r.stream 200 (To-Json @{ ok = $true; v = $Version }) 'application/json' $o; break }
+      '^/ping$' { Send $r.stream 200 (To-Json @{ ok = $true; v = $Version }) 'application/json; charset=utf-8' $o; break }
       '^/jobs$' {
         if ($r.method -ne 'POST') { Send $r.stream 400 '{"error":"method"}' 'application/json' $o; break }
         $url = ''; try { $url = ($r.body | ConvertFrom-Json).url } catch { }
-        if ($url -notmatch '^https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/') { Send $r.stream 400 (To-Json @{ error = '유튜브 링크만 받을 수 있어요.' }) 'application/json' $o; break }
+        if ($url -notmatch '^https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/') { Send $r.stream 400 (To-Json @{ error = '유튜브 링크만 받을 수 있어요.' }) 'application/json; charset=utf-8' $o; break }
         $id = Start-Job2 $url
         Send $r.stream 200 (To-Json @{ id = $id }) 'application/json' $o; break
       }
-      '^/jobs/(\w+)$' { $st = Job-Status $Matches[1]; if ($st) { Send $r.stream 200 (To-Json $st) 'application/json' $o } else { Send $r.stream 404 '{"error":"job"}' 'application/json' $o }; break }
+      '^/jobs/(\w+)$' { $st = Job-Status $Matches[1]; if ($st) { Send $r.stream 200 (To-Json $st) 'application/json; charset=utf-8' $o } else { Send $r.stream 404 '{"error":"job"}' 'application/json' $o }; break }
       '^/file$' {
         $name = $q['name']
         if (-not $name -or $name -match '[\\/]|\.\.') { Send $r.stream 400 '{"error":"name"}' 'application/json' $o; break }

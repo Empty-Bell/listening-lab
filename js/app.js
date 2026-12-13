@@ -507,7 +507,7 @@ $('#lessonSel').addEventListener('change', () => { const id = $('#lessonSel').va
 const LOCAL = 'http://127.0.0.1:8790';
 let jobT = null;
 function jobUI(st) {
-  const box = $('#job'); box.hidden = false; box.classList.toggle('err', st.state === 'error');
+  const box = $('#job'); box.hidden = false; box.classList.toggle('err', st.state === 'error'); box.classList.remove('busy');
   $('#jobTitle').textContent = st.title || '유튜브 가져오기';
   $('#jobPct').textContent = st.state === 'error' ? '실패' : `${Math.round(st.pct)}%`;
   $('#jobBar').style.width = `${st.state === 'error' ? 100 : st.pct}%`;
@@ -528,7 +528,7 @@ async function ytImport(url, title) {
 }
 function overall(st) {
   if (st.state === 'done') return 100;
-  if (st.stage === 'download') return st.pct * 0.3;
+  if (st.stage === 'download') return st.pct ? st.pct * 0.3 : Math.min(28, (st.elapsed || 0) * 0.8);
   if (st.stage === 'compress') return 32;
   if (st.stage === 'transcribe') { const est = Math.max(20, (st.dur || 300) * 0.2); return 35 + Math.min(62, (st.stageSince || 0) / est * 62); }
   return 2;
@@ -539,7 +539,8 @@ async function pollJob() {
   let st;
   try { const r = await fetch(`${LOCAL}/jobs/${job.id}`); if (r.status === 404) { settings.set('ytJob', null); $('#job').hidden = true; return; } st = await r.json(); }
   catch { jobUI({ state: 'error', pct: 0, msg: 'PC 변환 서버와 연결이 끊겼어요. 서버를 다시 켜면 이어서 확인해요.' }); jobT = setTimeout(pollJob, 5000); return; }
-  const msg = st.stage === 'download' ? `유튜브 오디오 받는 중 ${st.pct}%` : st.stage === 'compress' ? '오디오 압축 중' : st.stage === 'transcribe' ? `자막 만드는 중 (Vibe, 화자 구분) · ${Math.floor((st.stageSince || 0) / 60)}분 ${(st.stageSince || 0) % 60}초 경과` : (st.msg || '준비 중 (처음엔 yt-dlp를 내려받아요)');
+  const el = `${Math.floor((st.elapsed || 0) / 60)}분 ${(st.elapsed || 0) % 60}초`;
+  const msg = st.stage === 'download' ? `유튜브 오디오 받는 중 · ${el} 경과` : st.stage === 'compress' ? '오디오 압축 중' : st.stage === 'transcribe' ? `자막 만드는 중 (Vibe, 화자 구분) · ${Math.floor((st.stageSince || 0) / 60)}분 ${(st.stageSince || 0) % 60}초 경과` : (st.msg || '준비 중 (처음엔 yt-dlp를 내려받아요)');
   if (st.state === 'error') { settings.set('ytJob', null); jobUI({ state: 'error', pct: 0, msg: '변환 실패: ' + st.msg }); return; }
   if (st.state === 'done') {
     jobUI({ pct: 100, msg: '레슨으로 가져오는 중…' });
@@ -554,7 +555,7 @@ async function pollJob() {
     } catch (e) { jobUI({ state: 'error', pct: 100, msg: e.message }); }
     return;
   }
-  jobUI({ pct: overall(st), msg });
+  jobUI({ pct: overall(st), msg }); $('#job').classList.add('busy');
   jobT = setTimeout(pollJob, 1500);
 }
 
