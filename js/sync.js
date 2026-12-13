@@ -46,7 +46,7 @@ let running = null;
 export function syncAll({ send = [], onStatus, onLesson } = {}) {
   if (running) return running;
   running = (async () => {
-    const res = { pulled: 0, pushed: 0, added: 0 };
+    const res = { pulled: 0, pushed: 0, added: 0, removed: 0 };
     onStatus?.('Drive 확인 중…');
     const remote = await drive.listLessons();
     const local = new Map((await lessons.all()).map(l => [l.id, l]));
@@ -75,6 +75,11 @@ export function syncAll({ send = [], onStatus, onLesson } = {}) {
       } else if (e.lesson) { M.drive.mod = e.lesson.modifiedTime; M.drive.pushed = Math.max(M.drive.pushed || 0, M.upd || 0); }
       if (!L) res.added++; else if (R && !same(M, L)) res.pulled++;
       if (!L || JSON.stringify(M) !== JSON.stringify(L)) { await lessons.put(M); onLesson?.(id, M); }
+    }
+    // lessons deleted on another device: their Drive file is gone (trashed), so drop the local copy too
+    for (const [id, L] of local) {
+      if (!L.drive?.json || remote.get(id)?.lesson || send.includes(id)) continue;
+      await lessons.del(id); await media.del(id); res.removed++; onLesson?.(id, null);
     }
     onStatus?.('');
     return res;

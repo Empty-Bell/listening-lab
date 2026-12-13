@@ -151,6 +151,16 @@
   </form>
 </dialog>
 
+<dialog id="dLessons">
+  <form method="dialog" class="dlg">
+    <div class="rvhead"><h2>레슨 관리</h2><span class="grow"></span><button class="btn icon" value="close" aria-label="닫기">✕</button></div>
+    <ul class="lsList" id="lsList"></ul>
+    <p class="hint" id="lsAsk" hidden></p>
+    <div class="row" id="lsRow"><button class="btn" type="button" id="bLsDup">중복 고르기</button><span class="grow"></span><button class="btn danger" type="button" id="bLsDel" disabled>삭제</button></div>
+    <div class="row" id="lsConfirm" hidden><span class="grow"></span><button class="btn" type="button" id="bLsNo">취소</button><button class="btn danger pri" type="button" id="bLsYes">삭제</button></div>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" role="status"></div>
 <script type="module" src="js/app.js"></script>
 </body>

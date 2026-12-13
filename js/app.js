@@ -27,8 +27,9 @@ const spkName = spk => (spk && S.L?.names?.[spk]) || spk || '';
 async function refreshList(selectId) {
   S.list = (await lessons.all()).sort((x, y) => y.created - x.created);
   const sel = $('#lessonSel');
-  sel.innerHTML = S.list.length ? S.list.map(l => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join('') : '<option value="">레슨 없음</option>';
-  if (selectId) sel.value = selectId;
+  sel.innerHTML = (S.list.length ? S.list.map(l => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join('') : '<option value="">레슨 없음</option>')
+    + (S.list.length ? '<option disabled>──────────</option><option value="__manage">레슨 관리…</option>' : '');
+  sel.value = selectId || S.L?.id || (S.list[0]?.id ?? '');
 }
 async function openLesson(id) {
   if (S.L) { if (vid.src) setPos(); await lessons.put(S.L); const k = S.list.findIndex(l => l.id === S.L.id); if (k >= 0) S.list[k] = S.L; }
@@ -545,7 +546,11 @@ document.addEventListener('drop', e => {
   if (!srt) return toast('자막(srt) 파일도 함께 끌어다 놓아 주세요.');
   importFiles(m, srt, '').catch(err => toast('가져오지 못했어요: ' + err.message));
 });
-$('#lessonSel').addEventListener('change', () => { const id = $('#lessonSel').value; if (id) { vid.pause(); openLesson(id); } });
+$('#lessonSel').addEventListener('change', () => {
+  const id = $('#lessonSel').value;
+  if (id === '__manage') { $('#lessonSel').value = S.L?.id || ''; return openManager(); }
+  if (id) { vid.pause(); openLesson(id); }
+});
 
 /* ---------------- YouTube via the local PC server (tools/converter/server.ps1) ---------------- */
 const LOCAL = 'http://127.0.0.1:8790';
@@ -776,6 +781,7 @@ async function runSync({ send = [], quiet = false } = {}) {
       send, onStatus: m => { if (!quiet || /올리는|받는/.test(m)) status(m); },
       onLesson: (id, M) => {
         if (S.L?.id !== id) return;
+        if (!M) { for (const el of [videoEl, audioEl]) { el.pause(); el.removeAttribute('src'); } S.L = null; return; }   // deleted on another device
         const m = merge(S.L, M); m.drive = M.drive;   // keep edits made while syncing
         const moved = m.pos !== S.L.pos;
         Object.assign(S.L, m); renderLines(); renderCard();
@@ -787,8 +793,9 @@ async function runSync({ send = [], quiet = false } = {}) {
     await refreshList(S.L?.id);
     reviewBadge();
     if (!S.L && S.list.length) openLesson(S.list[0].id);
+    else if (!S.L) { $('#study').hidden = true; $('#empty').hidden = false; }
     else if (S.L && !vid.src && S.L.drive?.media) openLesson(S.L.id);
-    if (!quiet) toast(r.added || r.pulled || r.pushed ? `동기화했어요 (받음 ${r.added + r.pulled}, 올림 ${r.pushed})` : '이미 최신이에요.');
+    if (!quiet) toast(r.added || r.pulled || r.pushed || r.removed ? `동기화했어요 (받음 ${r.added + r.pulled}, 올림 ${r.pushed}${r.removed ? `, 삭제 ${r.removed}` : ''})` : '이미 최신이에요.');
     syncInfo();
   } catch (e) {
     status('');
@@ -820,6 +827,67 @@ $('#bSend').onclick = async () => {
   $('#dSync').close(); runSync({ send: [L.id] });
 };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S.L) { setPos(); lessons.put(S.L); } });
+
+/* ---------------- lesson manager (delete / duplicates) ---------------- */
+const normTitle = t => String(t || '').toLowerCase().replace(/\s*\[[\w-]{11}\]$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+// how much study a lesson holds: keep the one with the most when removing duplicates
+const progress = l => Object.keys(l.stars || {}).length * 5 + (l.notes || []).length * 3 + Object.keys(l.review || {}).length * 5 + (l.sents || []).filter(s => s.ko).length / 50 + (l.drive?.json ? 1 : 0);
+function renderManager() {
+  const groups = {}; for (const l of S.list) (groups[normTitle(l.title)] ||= []).push(l.id);
+  $('#lsList').innerHTML = S.list.map(l => {
+    const dup = groups[normTitle(l.title)].length > 1, n = (l.sents || []).filter(s => !s.nm).length, st = Object.keys(l.stars || {}).length;
+    const d = new Date(l.created || 0);
+    return `<li><label><input type="checkbox" value="${esc(l.id)}"><div><div class="t">${esc(l.title)}${l.id === S.L?.id ? '<span class="tag">지금 보는 중</span>' : ''}${dup ? '<span class="tag dup">중복</span>' : ''}</div>
+      <div class="m">${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${n}문장${st ? ` · ★${st}` : ''}${l.drive?.json ? ' · Drive' : l.kind === 'video' ? ' · 영상' : ' · 이 기기만'}</div></div></label></li>`;
+  }).join('');
+  lsState();
+}
+function lsPicked() { return [...$('#lsList').querySelectorAll('input:checked')].map(i => i.value); }
+function lsState(confirming = false) {
+  const ids = lsPicked(), b = $('#bLsDel');
+  b.disabled = !ids.length; b.textContent = ids.length ? `${ids.length}개 삭제` : '삭제';
+  $('#lsRow').hidden = confirming; $('#lsConfirm').hidden = !confirming; $('#lsAsk').hidden = !confirming;
+  if (confirming) {
+    const onDrive = S.list.filter(l => ids.includes(l.id) && l.drive?.json).length;
+    $('#lsAsk').innerHTML = `레슨 ${ids.length}개와 그 안의 ★·설명·복습 기록을 지워요.${onDrive ? ` Drive에 있는 ${onDrive}개는 Drive 휴지통으로 옮겨서 폰에서도 다음 동기화 때 사라져요(30일 안에는 Drive 휴지통에서 되살릴 수 있어요).` : ' 되돌릴 수 없어요.'}`;
+  }
+}
+function openManager() { renderManager(); $('#dLessons').showModal(); }
+$('#lsList').addEventListener('change', () => lsState());
+$('#bLsDup').onclick = () => {
+  const groups = {}; for (const l of S.list) (groups[normTitle(l.title)] ||= []).push(l);
+  const pick = new Set();
+  for (const g of Object.values(groups)) if (g.length > 1) {
+    const keep = g.slice().sort((a, b) => progress(b) - progress(a) || (b.created || 0) - (a.created || 0))[0];
+    for (const l of g) if (l !== keep) pick.add(l.id);
+  }
+  for (const i of $('#lsList').querySelectorAll('input')) i.checked = pick.has(i.value);
+  lsState();
+  if (!pick.size) toast('중복된 레슨이 없어요.');
+};
+$('#bLsDel').onclick = () => lsState(true);
+$('#bLsNo').onclick = () => lsState(false);
+$('#bLsYes').onclick = async () => {
+  const ids = lsPicked(); if (!ids.length) return;
+  const targets = S.list.filter(l => ids.includes(l.id));
+  const needDrive = targets.some(l => l.drive?.json || l.drive?.media);
+  if (needDrive && !drive.signedIn()) { try { await drive.signIn(); } catch (e) { return toast('Drive 로그인이 필요해요: ' + e.message, 4000); } }
+  $('#bLsYes').disabled = true;
+  let failed = 0;
+  for (const l of targets) {
+    try {
+      for (const f of [l.drive?.json, l.drive?.media]) if (f) await drive.trash(f).catch(e => { if (!/404|not ?found/i.test(e.message)) throw e; });
+      await lessons.del(l.id); await media.del(l.id);
+      if (S.L?.id === l.id) { for (const el of [videoEl, audioEl]) { el.pause(); el.removeAttribute('src'); } S.L = null; }
+    } catch (e) { failed++; console.warn('delete failed', l.id, e); }
+  }
+  $('#bLsYes').disabled = false;
+  await refreshList(S.L?.id);
+  if (!S.L) { if (S.list.length) await openLesson(S.list[0].id); else { $('#study').hidden = true; $('#empty').hidden = false; $('#artTitle').textContent = ''; } }
+  reviewBadge();
+  if (S.list.length) renderManager(); else $('#dLessons').close();
+  toast(failed ? `${targets.length - failed}개 지웠고 ${failed}개는 실패했어요. 잠시 뒤 다시 해 주세요.` : `레슨 ${targets.length}개를 지웠어요.`, 3200);
+};
 
 /* ---------------- start ---------------- */
 (async () => {
