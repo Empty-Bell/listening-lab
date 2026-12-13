@@ -280,32 +280,69 @@ async function explainStarred() {
 }
 
 /* ---------------- translation ---------------- */
+/* translation progress: Gemini first "thinks" (no output) and then streams lines quickly.
+   We learn both times on this device (ll.trStats) so the wait before the first line also gets an estimate. */
+function trStats() { return { wait: 45, per: 0.15, ...settings.get('trStats', {}) }; }
+function trLearn(wait, per) {
+  const o = trStats(), a = 0.5;
+  if (wait > 0) o.wait = Math.round((o.wait * (1 - a) + wait * a) * 10) / 10;
+  if (per > 0) o.per = Math.round((o.per * (1 - a) + per * a) * 1000) / 1000;
+  settings.set('trStats', o);
+}
+function trEta(t) {
+  const st = trStats(), now = Date.now();
+  const bSize = t.bEnd - t.done, inBatch = Math.min(bSize, t.live || 0);
+  const restLines = t.total - t.bEnd, restBatches = Math.ceil(restLines / t.batch);
+  const later = restBatches * st.wait + restLines * st.per;
+  let cur;
+  if (!inBatch) cur = Math.max(st.wait - (now - t.bT0) / 1000, 3) + bSize * st.per;
+  else cur = (bSize - inBatch) * st.per;
+  return Math.max(1, Math.round(cur + later));
+}
 function trInfo() {
   const left = sents().filter(s => !s.ko && !s.nm).length;
   const el = $('#trInfo');
   if (S.tr) {
     const t = S.tr, n = Math.min(t.total, t.done + (t.live || 0)), sec = Math.round((Date.now() - t.t0) / 1000);
-    const rate = n > 0 ? sec / n : 0, left = n > 0 ? Math.max(1, Math.round(rate * (t.total - n))) : 0;
-    el.innerHTML = `<span class="spin"></span> 해석 ${n}/${t.total} · ${sec}초${n > 0 && n < t.total ? ` · 약 ${left}초 남음` : n ? '' : ' · 첫 응답 기다리는 중'}${t.note ? ` · ${esc(t.note)}` : ''}<span class="trbar"><i style="width:${Math.round(n / t.total * 100)}%"></i></span>`;
+    const eta = trEta(t), pct = Math.min(99, Math.round(sec / (sec + eta) * 100));
+    const phase = t.note ? esc(t.note) : (t.live ? `${n}/${t.total}문장 받는 중` : `Gemini가 읽고 정리하는 중 (문장 ${t.done + 1}~${t.bEnd})`);
+    el.innerHTML = `<span class="spin"></span> 해석 ${pct}% · ${phase} · ${sec}초 지남 · 약 ${fmtSec(eta)} 남음<span class="trbar"><i style="width:${pct}%"></i></span>`;
     return;
   }
   else el.innerHTML = left ? `<button class="lnk" id="bTr">해석 없는 문장 ${left}개 번역</button>` : '';
   const b = $('#bTr'); if (b) b.onclick = () => translateAll();
 }
+function fmtSec(x) { return x < 60 ? `${x}초` : `${Math.floor(x / 60)}분 ${String(x % 60).padStart(2, '0')}초`; }
 async function translateAll() {
   const L = S.L; if (!L || S.tr) return;
   const todo = L.sents.filter(s => !s.ko && !s.nm);
   if (!todo.length) return;
-  const BATCH = provider() === 'claude' ? 400 : 120;
-  S.tr = { done: 0, total: todo.length, t0: Date.now(), live: 0 }; trInfo(); renderCard();
+  const BATCH = provider() === 'claude' ? 400 : 60;
+  S.tr = { done: 0, total: todo.length, t0: Date.now(), live: 0, batch: BATCH, bEnd: Math.min(todo.length, BATCH), bT0: Date.now() }; trInfo(); renderCard();
   const tick2 = setInterval(trInfo, 1000);
   try {
     for (let k = 0; k < todo.length; k += BATCH) {
       if (S.L !== L) break;
       const batch = todo.slice(k, k + BATCH);
+      Object.assign(S.tr, { done: k, bEnd: k + batch.length, bT0: Date.now(), live: 0 });
       const at = L.sents.indexOf(batch[0]);
       const before = L.sents.slice(Math.max(0, at - 3), at).map(x => x.en).join(' ');
-      const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), { manual: manualAsk, think: 'low', onStatus: m => { S.tr.note = m; trInfo(); status(m); }, onPartial: txt => { S.tr.live = (txt.match(/"id"\s*:/g) || []).length; S.tr.note = ''; } });
+      let tFirst = 0, applied = new Set();
+      const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), {
+        manual: manualAsk, think: 'minimal',
+        onStatus: m => { S.tr.note = m; S.tr.bT0 = Date.now(); trInfo(); },
+        onPartial: txt => {
+          if (!tFirst) tFirst = Date.now();
+          S.tr.live = (txt.match(/"id"\s*:/g) || []).length; S.tr.note = '';
+          // show finished lines right away
+          for (const m of txt.matchAll(/\{[^{}]*"id"[^{}]*\}/g)) {
+            try { const it = JSON.parse(m[0]); const s = L.sents.find(x => x.id === String(it.id)); if (s && !applied.has(s.id) && (it.ko || it.junk)) { applied.add(s.id); if (it.junk) s.nm = true; else s.ko = String(it.ko); } } catch { }
+          }
+          if (applied.size && S.L === L && (!S.tr.drawn || Date.now() - S.tr.drawn > 700)) { S.tr.drawn = Date.now(); renderLines(); renderCard(); }
+        },
+      });
+      const tEnd = Date.now();
+      if (tFirst) trLearn((tFirst - S.tr.bT0) / 1000, (tEnd - tFirst) / 1000 / batch.length);
       S.tr.live = 0;
       // Gemini sometimes returns a bare array instead of {items:[...]}
       const items = Array.isArray(r) ? r : (r?.items || r?.lines || []);

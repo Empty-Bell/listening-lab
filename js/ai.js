@@ -9,6 +9,7 @@ export const geminiKey = () => settings.get('geminiKey', '');
 
 class AIError extends Error { constructor(msg, code) { super(msg); this.code = code; } }
 const noThink = new Set();
+const noMinimal = new Set();   // models that reject thinkingLevel 'minimal'
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function parseJSON(text) {
@@ -32,7 +33,8 @@ async function gemini(prompt, { onStatus, think, onPartial } = {}) {
   let lastErr = null;
   for (let mi = start; mi < GEMINI_MODELS.length; mi++) {
     const model = GEMINI_MODELS[mi];
-    let tc = think && !noThink.has(model) ? { thinkingLevel: think } : null;
+    const lv = think === 'minimal' && noMinimal.has(model) ? 'low' : think;
+    let tc = lv && !noThink.has(model) ? { thinkingLevel: lv } : null;
     for (let attempt = 0; attempt < 3; attempt++) {
       let r;
       const generationConfig = { responseMimeType: 'application/json', temperature: 0.3, ...(tc ? { thinkingConfig: tc } : {}) };
@@ -67,7 +69,11 @@ async function gemini(prompt, { onStatus, think, onPartial } = {}) {
       }
       const body = await r.text().catch(() => '');
       // model doesn't accept a thinking level: remember and retry without it
-      if (r.status === 400 && tc && /think/i.test(body)) { noThink.add(model); tc = null; attempt--; continue; }
+      if (r.status === 400 && tc && /think/i.test(body)) {
+        if (tc.thinkingLevel === 'minimal') { noMinimal.add(model); tc = { thinkingLevel: 'low' }; }
+        else { noThink.add(model); tc = null; }
+        attempt--; continue;
+      }
       if (r.status === 400 && /API key|API_KEY/i.test(body)) throw new AIError('Gemini API 키가 올바르지 않아요. 설정에서 확인해 주세요.', 'bad_key');
       if (r.status === 403) throw new AIError('이 키로는 Gemini를 쓸 수 없어요(403). 키의 사용 제한을 확인해 주세요.', 'forbidden');
       if (r.status === 404) { lastErr = new AIError(`${model} 모델을 찾지 못했어요.`, 'no_model'); break; }
