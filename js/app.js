@@ -516,6 +516,9 @@ function jobUI(st) {
 $('#jobHide').onclick = () => { $('#job').hidden = true; };
 async function ytImport(url, title) {
   if (!/^https:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(url)) return toast('유튜브 링크가 아닌 것 같아요.');
+  // tidy share links: youtu.be/ID?si=… , /shorts/ID, &t=…  ->  watch?v=ID
+  const vid11 = (url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/) || [])[1];
+  if (vid11) url = `https://www.youtube.com/watch?v=${vid11}`;
   jobUI({ pct: 0, msg: 'PC 변환 서버에 연결하는 중…', title: '유튜브 가져오기' });
   try { const r = await fetch(LOCAL + '/ping'); if (!r.ok) throw 0; }
   catch { jobUI({ state: 'error', pct: 0, title: '유튜브 가져오기', msg: 'PC 변환 서버가 꺼져 있어요. ListeningLab\\converter의 "리스닝랩_서버.bat"을 실행한 뒤 다시 해 주세요. Chrome이 "로컬 네트워크 접근"을 물으면 허용해 주세요.' }); return; }

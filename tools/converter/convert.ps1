@@ -185,19 +185,31 @@ function Process-One($item, $ctx) {
     if (-not $ctx.ytdlp) { $ctx.ytdlp = Find-YtDlp; $ctx.deno = Find-Deno }
     Say '  유튜브 오디오 받는 중'
     P 'download' 0 '유튜브 오디오 받는 중'
-    $tmpl = Join-Path $WorkDir '%(title).80B [%(id)s].%(ext)s'
+    # ASCII-only work name: titles can hold characters (e.g. ｜) that the console code page garbles
+    $tag = 'yt-' + (Get-Date -Format 'yyyyMMddHHmmssfff')
+    $tmpl = Join-Path $WorkDir "$tag.%(ext)s"
+    $titleFile = Join-Path $WorkDir "$tag.title.txt"
+    $env:PYTHONIOENCODING = 'utf-8'
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $out = @(& $ctx.ytdlp --no-playlist --ignore-config -f 'bestaudio/best' --js-runtimes "deno:$($ctx.deno)" `
-      --ffmpeg-location $ctx.ffmpeg -o $tmpl --print after_move:filepath --no-simulate --quiet --no-warnings `
+    $ytErr = New-Object Collections.Generic.List[string]
+    & $ctx.ytdlp --no-playlist --ignore-config -f 'bestaudio/best' --js-runtimes "deno:$($ctx.deno)" `
+      --ffmpeg-location $ctx.ffmpeg -o $tmpl --print-to-file '%(title)s [%(id)s]' $titleFile --quiet --no-warnings `
       --progress --newline --progress-template 'download:@@YT %(progress._percent_str)s' -- $item 2>&1 | ForEach-Object {
         $l = "$_"
         if ($l -match '@@YT\s*([\d.]+)%') { P 'download' ([int][double]$Matches[1]) '유튜브 오디오 받는 중' }
-        elseif ($l.Trim() -and (Test-Path -LiteralPath $l.Trim() -ErrorAction SilentlyContinue)) { $l.Trim() }
-      })
+        elseif ($l -match 'ERROR|WARNING') { $ytErr.Add($l.Trim()); Say "  $l" 'Yellow' }
+      }
     $code = $LASTEXITCODE; $ErrorActionPreference = $old
-    if ($code -ne 0 -or -not $out) { Fail '유튜브 오디오를 받지 못했어요. 링크를 확인하거나 잠시 뒤 다시 해 주세요.' }
-    $source = @($out)[-1].Trim()
-    $baseName = Safe-Name ([IO.Path]::GetFileNameWithoutExtension($source))
+    $got = Get-ChildItem -LiteralPath $WorkDir -File | Where-Object { $_.Name -like "$tag.*" -and $_.Name -notlike '*.title.txt' -and $_.Extension -notin '.part', '.ytdl' } | Select-Object -First 1
+    if ($code -ne 0 -or -not $got) {
+      $why = ($ytErr | Where-Object { $_ -match 'ERROR' } | Select-Object -Last 1)
+      if (-not $why) { $why = ($ytErr | Select-Object -Last 1) }
+      Fail ("유튜브 오디오를 받지 못했어요" + $(if ($why) { " — $($why -replace '^ERROR:\s*', '')" } else { " (yt-dlp 종료 코드 $code)" }))
+    }
+    $source = $got.FullName
+    $title = ''; if (Test-Path -LiteralPath $titleFile) { $title = (Get-Content -LiteralPath $titleFile -Raw -Encoding UTF8).Trim(); Remove-Item -LiteralPath $titleFile -Force }
+    if (-not $title) { $title = $tag }
+    $baseName = Safe-Name ($title -replace '[｜]', '-')
   } else {
     if (-not (Test-Path -LiteralPath $source)) { Fail "파일이 없어요: $source" }
     $source = (Resolve-Path -LiteralPath $source).Path
