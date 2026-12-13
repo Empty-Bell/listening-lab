@@ -193,7 +193,7 @@ function Process-One($item, $ctx) {
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     $ytErr = New-Object Collections.Generic.List[string]
     & $ctx.ytdlp --no-playlist --ignore-config -f 'bestaudio/best' --js-runtimes "deno:$($ctx.deno)" `
-      --ffmpeg-location $ctx.ffmpeg -o $tmpl --print-to-file '%(title)s [%(id)s]' $titleFile --quiet --no-warnings `
+      --ffmpeg-location $ctx.ffmpeg -o $tmpl --print-to-file '%(id)s %(title)s' $titleFile --quiet --no-warnings `
       --progress --newline --progress-template 'download:@@YT %(progress._percent_str)s' -- $item 2>&1 | ForEach-Object {
         $l = "$_"
         if ($l -match '@@YT\s*([\d.]+)%') { P 'download' ([int][double]$Matches[1]) '유튜브 오디오 받는 중' }
@@ -208,8 +208,9 @@ function Process-One($item, $ctx) {
     }
     $source = $got.FullName
     $title = ''; if (Test-Path -LiteralPath $titleFile) { $title = (Get-Content -LiteralPath $titleFile -Raw -Encoding UTF8).Trim(); Remove-Item -LiteralPath $titleFile -Force }
-    if (-not $title) { $title = $tag }
-    $baseName = Safe-Name ($title -replace '[｜]', '-')
+    $vidId, $vidTitle = ($title + ' ') -split ' ', 2
+    if (-not $vidTitle.Trim()) { $vidTitle = $tag }
+    $baseName = (Safe-Name ($vidTitle -replace '[\uFF5C]', '-')) + $(if ($vidId) { " [$vidId]" } else { '' })
   } else {
     if (-not (Test-Path -LiteralPath $source)) { Fail "파일이 없어요: $source" }
     $source = (Resolve-Path -LiteralPath $source).Path
