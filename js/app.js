@@ -373,7 +373,7 @@ function tick() {
     $('#tCur').textContent = fmtT(t); $('#tDur').textContent = fmtT(vid.duration);
     if (!seeking) $('#seek').value = vid.duration ? Math.round(t / vid.duration * 1000) : 0;
   }
-  if (Math.abs((L.pos || 0) - t) > 5) { setPos(); saveSoon(L, 2000); }
+  if (!vid.paused && Math.abs((L.pos || 0) - t) > 5) { setPos(); saveSoon(L, 2000); }
 }
 setInterval(tick, 80);
 for (const el of [videoEl, audioEl]) {
@@ -514,7 +514,9 @@ async function runSync({ send = [], quiet = false } = {}) {
       onLesson: (id, M) => {
         if (S.L?.id !== id) return;
         const m = merge(S.L, M); m.drive = M.drive;   // keep edits made while syncing
+        const moved = m.pos !== S.L.pos;
         Object.assign(S.L, m); renderLines(); renderCard();
+        if (moved && vid.src && vid.paused) { seekTo(m.pos || 0); select(Math.max(0, sentenceAt(m.sents, m.pos || 0))); }   // continue where the other device stopped
       },
     });
     settings.set('lastSync', Date.now());
