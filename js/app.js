@@ -174,9 +174,12 @@ function renderCard() {
     </div>
     ${notes.slice().reverse().map(n => noteHTML(n)).join('')}${ss[ni] ? `<p class="ctx en next" data-go="${ni}">${esc(ss[ni].en)}</p>` : ''}`;
 }
+function xpWait(n) { const sec = Math.round((Date.now() - (n.t0 || Date.now())) / 1000); return `${sec}초째${n.msg ? ' · ' + esc(n.msg) : sec < 12 ? ' · 보통 10초 안팎' : ''}`; }
+setInterval(() => { if (!xActive.size || !S.L) return; for (const el of document.querySelectorAll('#card small[data-t0]')) { const n = S.L.notes.find(x => x.state === 'guessing' && String(x.t0) === el.dataset.t0); if (n) el.innerHTML = xpWait(n); } }, 1000);
 function noteHTML(n) {
-  if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'} <small class="status">${n.msg ? esc(n.msg) : '보통 10초 안팎 걸려요'}</small></div>`;
-  if (n.state === 'error') return `<div class="xp"><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>설명을 만들지 못했어요. <button class="lnk" data-retry="${n.id}">다시 시도</button> <button class="lnk" data-del="${n.id}">지우기</button></div>`;
+  if (n.state === 'guessing' && !xActive.has(n.id)) { n.state = 'error'; n.err ||= '앱이 닫히거나 화면이 꺼져서 중단됐어요.'; }
+  if (n.state === 'guessing') return `<div class="xp"><span class="spin"></span> ${n.kind === 'phrase' ? `<b class="en">${esc(n.phrase)}</b> 설명을 만드는 중…` : '문장을 풀어 보는 중…'} <small class="status" data-t0="${n.t0 || Date.now()}">${xpWait(n)}</small></div>`;
+  if (n.state === 'error') return `<div class="xp"><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>설명을 만들지 못했어요.${n.err ? ` <small class="status">${esc(n.err)}</small>` : ''} <button class="lnk" data-retry="${n.id}">다시 시도</button> <button class="lnk" data-del="${n.id}">지우기</button></div>`;
   return `<div class="xp"><div><span class="tag">${n.kind === 'phrase' ? '구절' : '문장 전체'}</span>${n.why ? `<span class="gw">${esc(n.why)}</span>` : ''}</div>${xpHTML(n)}
     ${n.fb ? `<textarea id="fb_${n.id}" rows="2" placeholder="빗나간 점이나 더 궁금한 점 (예: 해석은 알겠는데 소리가 안 들렸어)"></textarea><div class="row"><button class="btn" data-fbx="${n.id}">취소</button><button class="btn pri" data-refine="${n.id}">이걸로 다시 설명</button></div>`
       : `<div class="row" style="justify-content:flex-start"><button class="lnk" data-fb="${n.id}">빗나갔어요 / 다시 물어보기</button><button class="lnk" data-del="${n.id}">지우기</button></div>`}</div>`;
@@ -224,15 +227,30 @@ function markHard() {
   const focus = S.pick && s.en.includes(S.pick) ? wordSpan(s.en, S.pick) : '';
   S.pick = ''; try { getSelection().removeAllRanges(); } catch { }
   const kind = focus ? 'phrase' : 'sentence';
-  const dup = S.L.notes.find(x => x.sid === s.id && x.kind === kind && (kind === 'sentence' || x.phrase.toLowerCase() === focus.toLowerCase()) && x.state === 'done');
-  if (dup) return toast('이미 설명이 있어요. 아래에서 확인하세요.');
+  const same = S.L.notes.filter(x => x.sid === s.id && x.kind === kind && (kind === 'sentence' || x.phrase.toLowerCase() === focus.toLowerCase()));
+  if (same.some(x => x.state === 'done')) return toast('이미 설명이 있어요. 아래에서 확인하세요.');
+  const busy = same.find(x => xActive.has(x.id));
+  if (busy) { busy.auto = false; return toast('이미 풀어 보는 중이에요. 조금만 기다려 주세요.'); }
+  const old = same.find(x => x.state === 'error' || x.state === 'guessing');
+  if (old) { old.auto = false; return runExplain(old); }
   const n = { id: uid(), sid: s.id, kind, phrase: focus || s.en, created: Date.now(), state: 'guessing' };
   S.L.notes.push(n);
   runExplain(n);
 }
+const xActive = new Set();   // notes whose request is running right now (a 'guessing' note not in here was cut off)
+function errText(e) {
+  if (!e) return '';
+  if (e.code === 'quota') return '무료 한도에 걸렸어요. 1분쯤 뒤에 다시 시도해 보세요(하루 한도는 오후 5시쯤 풀려요).';
+  if (e.code === 'timeout') return 'Gemini 답이 너무 늦어요. 잠시 뒤 다시 시도해 보세요.';
+  if (e.code === 'network') return '인터넷 연결을 확인해 주세요.';
+  if (e.code === 'server') return 'Gemini 서버가 바빠요. 잠시 뒤 다시 시도해 보세요.';
+  return e.message || '';
+}
 async function runExplain(n, feedback, auto) {
   const L = S.L; const i = L.sents.findIndex(x => x.id === n.sid); const s = L.sents[i];
-  n.state = 'guessing'; delete n.msg; renderCard();
+  if (xActive.has(n.id)) return;
+  xActive.add(n.id);
+  n.state = 'guessing'; n.t0 = Date.now(); delete n.msg; delete n.err; renderCard();
   const c = ctxLines(i, 5, 3);
   const prompt = explainPrompt({ title: L.title, profile: profile(), before: c.before, after: c.after, sentence: s.en, spk: spkName(s.spk), ko: s.ko, focus: n.kind === 'phrase' ? n.phrase : '', feedback: feedback ? `${feedback}${n.why ? ` (earlier guess: ${n.why})` : ''}` : '' });
   try {
@@ -243,9 +261,12 @@ async function runExplain(n, feedback, auto) {
     if (!L.stars[s.id]) { L.stars[s.id] = Date.now(); if (L === S.L) renderLines(); }
     if (n.why) { const p = settings.get('profile', []); p.push({ phrase: n.phrase.slice(0, 80), why: n.why, fb: !!feedback }); settings.set('profile', p.slice(-60)); }
   } catch (e) {
-    if (auto) { L.notes = L.notes.filter(x => x !== n); if (L === S.L) renderCard(); throw e; }   // background: drop quietly, retry later
-    n.state = 'error'; if (e.code === 'no_key') keyHint(true); else if (e.message !== 'cancel') toast(e.message || '설명을 만들지 못했어요.');
+    xActive.delete(n.id);
+    if (auto && n.auto) { L.notes = L.notes.filter(x => x !== n); if (L === S.L) renderCard(); throw e; }   // background: drop quietly, retry later
+    n.state = 'error'; n.err = e.code === 'no_key' ? '설정에서 Gemini API 키를 넣어 주세요.' : e.message === 'cancel' ? '' : errText(e);
+    if (e.code === 'no_key') keyHint(true);
   }
+  xActive.delete(n.id);
   status('');
   touch(L);
   if (L === S.L) renderCard();
@@ -275,7 +296,7 @@ async function explainStarred() {
       const s = todo[0];
       status(`★ 문장 설명 미리 만드는 중 (남은 ${todo.length})`);
       const n = { id: uid(), sid: s.id, kind: 'sentence', phrase: s.en, created: Date.now(), state: 'guessing', auto: true };
-      L.notes.push(n); if (L === S.L) renderCard();
+      L.notes.push(n);
       try { await runExplain(n, '', true); } catch { break; }
     }
   } finally { xRunning = false; status(''); }
@@ -331,7 +352,7 @@ async function translateAll() {
       const before = L.sents.slice(Math.max(0, at - 3), at).map(x => x.en).join(' ');
       let tFirst = 0, applied = new Set();
       const r = await askJSON(translatePrompt({ title: L.title, before, lines: batch.map(x => ({ id: x.id, en: x.en, spk: spkName(x.spk) })) }), {
-        manual: manualAsk, think: 'minimal',
+        manual: manualAsk, think: 'minimal', timeout: 240,
         onStatus: m => { S.tr.note = m; S.tr.bT0 = Date.now(); trInfo(); },
         onPartial: txt => {
           if (!tFirst) tFirst = Date.now();
@@ -370,7 +391,7 @@ async function guessNames(auto) {
   if (auto && provider() === 'claude') return;   // don't pop a copy-paste dialog unasked
   const lines = L.sents.filter(s => s.spk && !s.nm).slice(0, 160).map(s => `${s.spk}: ${s.en}`);
   try {
-    const r = await askJSON(namesPrompt({ title: L.title, lines }), { manual: auto ? undefined : manualAsk, onStatus: status, think: 'low' });
+    const r = await askJSON(namesPrompt({ title: L.title, lines }), { manual: auto ? undefined : manualAsk, onStatus: status, think: 'low', timeout: 120 });
     for (const [k, v] of Object.entries(r?.names || r || {})) if (spks.includes(k) && v) L.names[k] = String(v).slice(0, 24);
     touch(L); renderLines(); renderCard();
     if (!auto) fillNames();
@@ -678,7 +699,7 @@ async function startReview() {
       const need = items.filter(x => x.L === L && !L.review[x.s.id]?.ex).map(x => x.s);
       if (!need.length) continue;
       try {
-        const r = await askJSON(reviewPrompt({ title: L.title, items: need.map(s => { const ns = L.notes.filter(n => n.sid === s.id && n.state === 'done'); return { id: s.id, en: s.en, why: ns.map(n => n.why).filter(Boolean).join('; '), focus: ns.filter(n => n.kind === 'phrase').map(n => n.phrase).join(', ') }; }) }), { think: 'low', onStatus: m => $('#rvBody').innerHTML = `<p class="hint"><span class="spin"></span> ${esc(m)}</p>` });
+        const r = await askJSON(reviewPrompt({ title: L.title, items: need.map(s => { const ns = L.notes.filter(n => n.sid === s.id && n.state === 'done'); return { id: s.id, en: s.en, why: ns.map(n => n.why).filter(Boolean).join('; '), focus: ns.filter(n => n.kind === 'phrase').map(n => n.phrase).join(', ') }; }) }), { think: 'low', timeout: 180, onStatus: m => $('#rvBody').innerHTML = `<p class="hint"><span class="spin"></span> ${esc(m)}</p>` });
         for (const x of (Array.isArray(r) ? r : (r?.items || []))) {
           if (!x?.id || !x.en_ko?.en || !x.ko_en?.ko) continue;
           const ex = { expr: String(x.expr || ''), en_ko: { en: String(x.en_ko.en), ko: String(x.en_ko.ko || '') }, ko_en: { ko: String(x.ko_en.ko), en: String(x.ko_en.en || '') }, note: String(x.note || '') };

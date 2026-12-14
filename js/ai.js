@@ -21,7 +21,7 @@ function parseJSON(text) {
 }
 
 /** Ask Gemini for JSON. Walks down the model list on quota (429) or unknown model (404). */
-async function gemini(prompt, { onStatus, think, onPartial } = {}) {
+async function gemini(prompt, { onStatus, think, onPartial, timeout = 60 } = {}) {
   const key = geminiKey();
   if (!key) throw new AIError('설정에서 Gemini API 키를 넣어 주세요.', 'no_key');
   let start = Math.max(0, GEMINI_MODELS.indexOf(settings.get('geminiModel', GEMINI_MODELS[0])));
@@ -36,17 +36,27 @@ async function gemini(prompt, { onStatus, think, onPartial } = {}) {
     const lv = think === 'minimal' && noMinimal.has(model) ? 'low' : think;
     let tc = lv && !noThink.has(model) ? { thinkingLevel: lv } : null;
     for (let attempt = 0; attempt < 3; attempt++) {
-      let r;
+      let r, timedOut = false;
+      // no answer for too long: give up on this model (a stuck request otherwise spins forever)
+      const ac = new AbortController(); let timer;
+      const arm = sec => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ac.abort(); }, sec * 1000); };
+      arm(timeout);
       const generationConfig = { responseMimeType: 'application/json', temperature: 0.3, ...(tc ? { thinkingConfig: tc } : {}) };
       try {
         r = await fetch(`${BASE}${model}:${onPartial ? 'streamGenerateContent?alt=sse' : 'generateContent'}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
+          signal: ac.signal,
         });
-      } catch (e) { lastErr = new AIError('네트워크 오류로 Gemini에 연결하지 못했어요.', 'network'); await sleep(1500); continue; }
+      } catch (e) {
+        clearTimeout(timer);
+        if (timedOut) { lastErr = new AIError(`${model}가 ${timeout}초 넘게 답이 없어요.`, 'timeout'); break; }
+        lastErr = new AIError('인터넷 연결이 불안정해서 Gemini에 연결하지 못했어요.', 'network'); await sleep(1500); continue;
+      }
       if (r.ok) {
         let text = '';
+        try {
         if (onPartial && r.body) {
           // server-sent events: each "data:" line is a JSON chunk with the next piece of text
           const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
@@ -56,17 +66,24 @@ async function gemini(prompt, { onStatus, think, onPartial } = {}) {
             let k; while ((k = buf.indexOf('\n')) >= 0) {
               const line = buf.slice(0, k).trim(); buf = buf.slice(k + 1);
               if (!line.startsWith('data:')) continue;
-              try { const c = JSON.parse(line.slice(5)); text += c?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || ''; onPartial(text); } catch { }
+              try { const c = JSON.parse(line.slice(5)); text += c?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || ''; arm(40); onPartial(text); } catch { }
             }
           }
         } else {
           const j = await r.json();
           text = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
         }
+        } catch (e) {
+          clearTimeout(timer);
+          if (timedOut) { lastErr = new AIError(`${model}가 ${timeout}초 넘게 답이 없어요.`, 'timeout'); break; }
+          lastErr = new AIError('응답을 받다가 연결이 끊겼어요.', 'network'); await sleep(1500); continue;
+        }
+        clearTimeout(timer);
         if (!text) { lastErr = new AIError('Gemini가 빈 응답을 보냈어요.', 'empty'); break; }
         settings.set('lastModel', model);
         return parseJSON(text);
       }
+      clearTimeout(timer);
       const body = await r.text().catch(() => '');
       // model doesn't accept a thinking level: remember and retry without it
       if (r.status === 400 && tc && /think/i.test(body)) {
@@ -90,7 +107,7 @@ async function gemini(prompt, { onStatus, think, onPartial } = {}) {
       if (r.status >= 500) { lastErr = new AIError(`Gemini 서버 오류(${r.status})`, 'server'); onStatus?.(`Gemini 서버가 바빠요(${r.status}), 다시 시도 ${attempt + 1}/3`); await sleep(3000); continue; }
       throw new AIError(`Gemini 오류 ${r.status}: ${body.slice(0, 200)}`, 'http');
     }
-    if (mi + 1 < GEMINI_MODELS.length) onStatus?.(`${GEMINI_MODELS[mi + 1]}(으)로 바꿔서 시도`);
+    if (mi + 1 < GEMINI_MODELS.length) onStatus?.(`${lastErr?.code === 'timeout' ? '답이 늦어서 ' : ''}${GEMINI_MODELS[mi + 1]}(으)로 바꿔서 시도`);
   }
   throw lastErr || new AIError('Gemini 요청에 실패했어요.', 'unknown');
 }
@@ -99,9 +116,9 @@ async function gemini(prompt, { onStatus, think, onPartial } = {}) {
  * Main entry. With provider 'claude' (or when Gemini quota runs out and the user agrees),
  * `manual(prompt)` must return the pasted JSON text from a Claude chat.
  */
-export async function askJSON(prompt, { manual, onStatus, think, onPartial } = {}) {
+export async function askJSON(prompt, { manual, onStatus, think, onPartial, timeout } = {}) {
   if (provider() === 'claude') return parseJSON(await manual(prompt));
-  try { return await gemini(prompt, { onStatus, think, onPartial }); }
+  try { return await gemini(prompt, { onStatus, think, onPartial, timeout }); }
   catch (e) {
     if ((e.code === 'quota' || e.code === 'no_model') && manual) return parseJSON(await manual(prompt, e.message));
     throw e;
